@@ -551,7 +551,7 @@ void AutoBalanceUnitScript::OnUnitExitCombat(Unit* unit)
 
 void AutoBalanceUnitScript::OnUnitUpdate(Unit* unit, uint32 /*diff*/)
 {
-    if (!unit || !unit->IsCreature())
+    if (!sABConfig.IsGlobalEnabled() || !unit || !unit->IsCreature())
         return;
 
     Map* map = unit->GetMap();
@@ -566,19 +566,22 @@ void AutoBalanceUnitScript::OnUnitUpdate(Unit* unit, uint32 /*diff*/)
     if (cInfo)
     {
         bool wasDead = false;
+        bool isActive = false;
         {
             std::lock_guard<std::recursive_mutex> guard(cInfo->stateLock);
             wasDead = cInfo->wasAliveNowDead;
+            isActive = cInfo->isActive;
         }
         if (wasDead)
         {
             sAutoBalanceMgr.OnCreatureRespawn(creature);
             return;
         }
+        if (isActive)
+            return;
     }
 
-    if (!sAutoBalanceMgr.IsCreatureScaled(creature))
-        sAutoBalanceMgr.OnCreatureAdd(creature);
+    sAutoBalanceMgr.OnCreatureAdd(creature);
 }
 
 void AutoBalanceUnitScript::OnUnitDeath(Unit* unit, Unit* /*killer*/)

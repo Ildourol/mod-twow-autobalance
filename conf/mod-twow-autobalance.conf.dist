@@ -337,14 +337,20 @@ AutoBalance.LevelScaling = 1
 #
 #    AutoBalance.LevelScaling.Method
 #        Description: Method used to scale creature levels.
-#                     "hybrid"  - Preserve creature offsets using the weighted group level
-#                                 plus 25% of the gap to the highest weighted player.
-#                                 Humans weigh 1. CountBots and BotWeight apply to bots.
+#                     "hybrid"  - Use the rounded average level of eligible players.
+#                                 Keep native levels inside the skip window and preserve
+#                                 creature offsets when automatic scaling is needed.
+#                                 Automatic targets cap at 60, or 63 for native 61+ creatures.
 #                     "dynamic" - Preserve creature offsets around the highest player.
 #                     "fixed"   - Set scaled creatures to the highest player level.
 #        Template:    "hybrid". An omitted setting still falls back to "dynamic".
 
 AutoBalance.LevelScaling.Method = "hybrid"
+
+#    AutoBalance.LevelScaling.Hybrid.IncludeBots
+#        0 = Humans only (default). 1 = Include headless bots using CountBots
+#        and BotWeight. This option affects only the Hybrid level reference.
+AutoBalance.LevelScaling.Hybrid.IncludeBots = 0
 
 # When the dungeon's average native level is inside the skip window, creatures
 # keep their native levels. The bounds are measured from the player reference.

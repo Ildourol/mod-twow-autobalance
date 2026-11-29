@@ -125,6 +125,100 @@ std::string FormatOverrideInt(int32 val)
     return AutoBalanceFormatting::StringFormat("{}", val);
 }
 
+bool ValidateStatOverrideField(float val, float minVal, float maxVal, char const* label, float& outVal, std::string& outError)
+{
+    if (!std::isfinite(val))
+    {
+        outError = AutoBalanceFormatting::StringFormat("{} must be a finite number.", label);
+        return false;
+    }
+    if (val < 0.0f)
+    {
+        outVal = -1.0f;
+        return true;
+    }
+    if (val < minVal || val > maxVal)
+    {
+        outError = AutoBalanceFormatting::StringFormat("{} must be between {:.2f} and {:.2f} (or < 0 to inherit).", label, minVal, maxVal);
+        return false;
+    }
+    outVal = val;
+    return true;
+}
+
+bool ValidateAndNormalizeStatOverrides(AutoBalanceInstanceOverrides const& in, AutoBalanceInstanceOverrides& out, std::string& outError)
+{
+    struct StatRule
+    {
+        float inVal;
+        float* outPtr;
+        float minVal;
+        float maxVal;
+        char const* label;
+    };
+
+    StatRule const rules[] =
+    {
+        { in.mobHealthOverride,       &out.mobHealthOverride,       0.05f, 20.0f, "Mob Health" },
+        { in.mobDamageOverride,       &out.mobDamageOverride,       0.05f, 20.0f, "Mob Damage" },
+        { in.mobManaOverride,         &out.mobManaOverride,         0.05f, 20.0f, "Mob Mana" },
+        { in.mobArmorOverride,        &out.mobArmorOverride,        0.05f, 20.0f, "Mob Armor" },
+        { in.mobCCDurationOverride,   &out.mobCCDurationOverride,   0.10f,  5.0f, "Mob CC Duration" },
+        { in.mobAttackSpeedOverride,  &out.mobAttackSpeedOverride,  0.25f,  3.0f, "Mob Attack Interval" },
+        { in.mobScaleOverride,        &out.mobScaleOverride,        0.25f,  3.0f, "Mob Visual Scale" },
+        { in.bossHealthOverride,      &out.bossHealthOverride,      0.05f, 20.0f, "Boss Health" },
+        { in.bossDamageOverride,      &out.bossDamageOverride,      0.05f, 20.0f, "Boss Damage" },
+        { in.bossManaOverride,        &out.bossManaOverride,        0.05f, 20.0f, "Boss Mana" },
+        { in.bossArmorOverride,       &out.bossArmorOverride,       0.05f, 20.0f, "Boss Armor" },
+        { in.bossCCDurationOverride,  &out.bossCCDurationOverride,  0.10f,  5.0f, "Boss CC Duration" },
+        { in.bossAttackSpeedOverride, &out.bossAttackSpeedOverride, 0.25f,  3.0f, "Boss Attack Interval" },
+        { in.bossScaleOverride,       &out.bossScaleOverride,       0.25f,  3.0f, "Boss Visual Scale" },
+        { in.respawnOverride,         &out.respawnOverride,         0.10f, 10.0f, "Respawn Delay" }
+    };
+
+    for (StatRule const& rule : rules)
+    {
+        if (!ValidateStatOverrideField(rule.inVal, rule.minVal, rule.maxVal, rule.label, *rule.outPtr, outError))
+            return false;
+    }
+    return true;
+}
+
+bool CopyStatOverrides(AutoBalanceInstanceOverrides const& src, AutoBalanceInstanceOverrides& dst)
+{
+    bool const changed = dst.mobHealthOverride != src.mobHealthOverride ||
+                         dst.mobDamageOverride != src.mobDamageOverride ||
+                         dst.mobManaOverride != src.mobManaOverride ||
+                         dst.mobArmorOverride != src.mobArmorOverride ||
+                         dst.mobCCDurationOverride != src.mobCCDurationOverride ||
+                         dst.mobAttackSpeedOverride != src.mobAttackSpeedOverride ||
+                         dst.mobScaleOverride != src.mobScaleOverride ||
+                         dst.bossHealthOverride != src.bossHealthOverride ||
+                         dst.bossDamageOverride != src.bossDamageOverride ||
+                         dst.bossManaOverride != src.bossManaOverride ||
+                         dst.bossArmorOverride != src.bossArmorOverride ||
+                         dst.bossCCDurationOverride != src.bossCCDurationOverride ||
+                         dst.bossAttackSpeedOverride != src.bossAttackSpeedOverride ||
+                         dst.bossScaleOverride != src.bossScaleOverride ||
+                         dst.respawnOverride != src.respawnOverride;
+    dst.mobHealthOverride       = src.mobHealthOverride;
+    dst.mobDamageOverride       = src.mobDamageOverride;
+    dst.mobManaOverride         = src.mobManaOverride;
+    dst.mobArmorOverride        = src.mobArmorOverride;
+    dst.mobCCDurationOverride   = src.mobCCDurationOverride;
+    dst.mobAttackSpeedOverride  = src.mobAttackSpeedOverride;
+    dst.mobScaleOverride        = src.mobScaleOverride;
+    dst.bossHealthOverride      = src.bossHealthOverride;
+    dst.bossDamageOverride      = src.bossDamageOverride;
+    dst.bossManaOverride        = src.bossManaOverride;
+    dst.bossArmorOverride       = src.bossArmorOverride;
+    dst.bossCCDurationOverride  = src.bossCCDurationOverride;
+    dst.bossAttackSpeedOverride = src.bossAttackSpeedOverride;
+    dst.bossScaleOverride       = src.bossScaleOverride;
+    dst.respawnOverride         = src.respawnOverride;
+    return changed;
+}
+
 bool ParseBoolFlag(std::string const& s, bool& out)
 {
     if (s == "0")
@@ -301,14 +395,17 @@ void AutoBalanceManager::Reload()
 
 void AutoBalanceManager::ScheduleAllMapsRefresh()
 {
-    std::shared_lock<std::shared_mutex> guard(m_lock);
-    for (auto const& pair : m_maps)
+    std::vector<MapInfoPtr> maps;
     {
-        if (pair.second)
-        {
-            std::lock_guard<std::recursive_mutex> mapGuard(pair.second->stateLock);
-            pair.second->configPending = true;
-        }
+        std::shared_lock<std::shared_mutex> guard(m_lock);
+        maps.reserve(m_maps.size());
+        for (auto const& pair : m_maps)
+            maps.push_back(pair.second);
+    }
+    for (MapInfoPtr const& info : maps)
+    {
+        std::lock_guard<std::recursive_mutex> mapGuard(info->stateLock);
+        info->configPending = true;
     }
 }
 
@@ -389,7 +486,14 @@ AutoBalanceManager::CreatureInfoPtr AutoBalanceManager::GetOrCreateCreatureInfo(
     created->entry = creature->GetEntry();
 
     std::unique_lock<std::shared_mutex> guard(m_lock);
-    m_creatures[key] = created;
+    auto const result = m_creatures.emplace(key, created);
+    if (!result.second)
+    {
+        CreatureInfoPtr& existing = result.first->second;
+        if (existing && existing->entry == created->entry)
+            return existing;
+        existing = created;
+    }
     return created;
 }
 
@@ -430,8 +534,9 @@ void AutoBalanceManager::UpdateMapPlayerCounts(Map* map, AutoBalanceMapInfo& map
 
     float effective = 0.0f;
     float weightedLevels = 0.0f;
-    uint8 highestWeightedLevel = 0;
-    uint8 highestHumanLevel = 0;
+    float levelWeight = 0.0f;
+    bool const hybrid = sABConfig.GetLevelScalingMethod() == AUTOBALANCE_SCALING_HYBRID;
+    bool const includeBotsInHybrid = sABConfig.IsHybridIncludeBotsEnabled();
     uint8 count = 0;
     uint8 lowestLvl = 255;
     uint8 highestLvl = 0;
@@ -446,9 +551,6 @@ void AutoBalanceManager::UpdateMapPlayerCounts(Map* map, AutoBalanceMapInfo& map
 
             uint8 const level = std::min<uint8>(60, player->GetLevel());
             bool const isBot = (player->GetSession() && player->GetSession()->IsHeadless());
-            if (!isBot)
-                highestHumanLevel = std::max(highestHumanLevel, level);
-
             if (player->IsGameMaster() && !sABConfig.IsCountGameMastersEnabled())
                 continue;
 
@@ -463,10 +565,10 @@ void AutoBalanceManager::UpdateMapPlayerCounts(Map* map, AutoBalanceMapInfo& map
                 ? (sABConfig.IsCountBotsEnabled() ? sABConfig.GetBotWeight() : 0.0f)
                 : 1.0f;
             effective += weight;
-            if (weight > 0.0f)
+            if (hybrid && weight > 0.0f && (!isBot || includeBotsInHybrid))
             {
                 weightedLevels += level * weight;
-                highestWeightedLevel = std::max(highestWeightedLevel, level);
+                levelWeight += weight;
             }
         }
     }
@@ -493,22 +595,17 @@ void AutoBalanceManager::UpdateMapPlayerCounts(Map* map, AutoBalanceMapInfo& map
     mapInfo.lowestPlayerLevel = (lowestLvl == 255) ? 0 : lowestLvl;
     mapInfo.highestPlayerLevel = highestLvl;
     mapInfo.levelScalingPlayerLevel = highestLvl;
-    if (sABConfig.GetLevelScalingMethod() == AUTOBALANCE_SCALING_HYBRID)
-    {
-        mapInfo.levelScalingPlayerLevel = highestHumanLevel;
-        if (effective > 0.0f)
-        {
-            float const mean = weightedLevels / effective;
-            mapInfo.levelScalingPlayerLevel = static_cast<uint8>(std::round(mean + (highestWeightedLevel - mean) * 0.25f));
-        }
-    }
+    if (hybrid)
+        mapInfo.levelScalingPlayerLevel = levelWeight > 0.0f
+            ? static_cast<uint8>(std::round(weightedLevels / levelWeight)) : 0;
 
     if (mapInfo.combatLocked && mapInfo.combatLockMinPlayers > 0)
         effective = std::max(effective, static_cast<float>(mapInfo.combatLockMinPlayers));
     effective = std::max(effective, static_cast<float>(mapInfo.minPlayers));
 
     float adjusted = effective + static_cast<float>(sABConfig.GetPlayerCountDifficultyOffset());
-    uint32 const maxPlayers = std::max<uint32>(1, AutoBalanceScaling::GetMapMaxPlayers(map));
+    auto const context = AutoBalanceScaling::GetMapScalingContext(map);
+    uint32 const maxPlayers = std::max<uint32>(1, context.maxPlayers);
     mapInfo.maxPlayers = maxPlayers;
     adjusted = std::max(1.0f, std::min(static_cast<float>(maxPlayers), adjusted));
     mapInfo.adjustedPlayerCount = static_cast<uint8>(std::round(adjusted));
@@ -520,8 +617,8 @@ void AutoBalanceManager::UpdateMapPlayerCounts(Map* map, AutoBalanceMapInfo& map
             mapInfo.highestPlayerLevel, mapInfo.levelScalingPlayerLevel, effective, static_cast<uint32>(mapInfo.adjustedPlayerCount));
     }
 
-    AutoBalanceInflectionPointSettings const inflection = AutoBalanceScaling::GetInflectionPointSettings(map, false);
-    AutoBalanceStatModifiers const statMod = AutoBalanceScaling::GetStatModifiers(map, nullptr, false);
+    AutoBalanceInflectionPointSettings const inflection = AutoBalanceScaling::GetInflectionPointSettings(map, false, context);
+    AutoBalanceStatModifiers const statMod = AutoBalanceScaling::GetStatModifiers(map, nullptr, false, context);
     float const defaultMult = AutoBalanceScaling::GetDefaultMultiplier(maxPlayers, adjusted, inflection);
 
     float presetDamage = 1.0f;
@@ -595,6 +692,7 @@ void AutoBalanceManager::RescaleMapCreatures(Map* map)
     }
 
     uint64 const instanceKey = GetMapKey(map);
+    auto const context = AutoBalanceScaling::GetMapScalingContext(map);
     uint32 deferred = 0;
     uint32 rescaled = 0;
     uint32 levelChanges = 0;
@@ -629,7 +727,7 @@ void AutoBalanceManager::RescaleMapCreatures(Map* map)
         std::lock_guard<std::recursive_mutex> mapGuard(mapInfo->stateLock);
         std::lock_guard<std::recursive_mutex> creatureGuard(cInfo->stateLock);
         uint32 const oldLevel = creature->GetLevel();
-        AutoBalanceScaling::CalculateMultipliers(map, creature, *mapInfo, *cInfo);
+        AutoBalanceScaling::CalculateMultipliers(map, creature, *mapInfo, *cInfo, context);
         AutoBalanceScaling::ApplyCreatureStats(creature, *cInfo);
         ++rescaled;
         if (creature->GetLevel() != oldLevel)
@@ -774,9 +872,10 @@ void AutoBalanceManager::OnPlayerEnter(Map* map, Player* player)
             adjustedCount = mapInfo->adjustedPlayerCount;
         }
 
-        uint32 const maxPlayers = AutoBalanceScaling::GetMapMaxPlayers(map);
+        auto const context = AutoBalanceScaling::GetMapScalingContext(map);
+        uint32 const maxPlayers = context.maxPlayers;
         char const* mapName = map->GetMapName();
-        char const* difficulty = (map->IsRaid() || maxPlayers > 5 || AutoBalanceScaling::IsMapRaidActive(map)) ? "Raid" : "Normal";
+        char const* difficulty = context.isRaid ? "Raid" : "Normal";
 
         for (const auto& ref : map->GetPlayers())
         {
@@ -983,6 +1082,7 @@ void AutoBalanceManager::OnCreatureAdd(Creature* creature)
         AutoBalanceScaling::InitializeCreatureBaseData(creature, *cInfo);
         uint8 const creatureLevel = cInfo->unmodifiedLevel;
 
+        auto const context = AutoBalanceScaling::GetMapScalingContext(map);
         bool const isTempSummon = creature->IsTemporarySummon();
         if (!isTempSummon)
         {
@@ -1025,13 +1125,13 @@ void AutoBalanceManager::OnCreatureAdd(Creature* creature)
                 }
             }
 
-            AutoBalanceScaling::CalculateMultipliers(map, creature, *mapInfo, *cInfo);
+            AutoBalanceScaling::CalculateMultipliers(map, creature, *mapInfo, *cInfo, context);
             AutoBalanceScaling::ApplyCreatureStats(creature, *cInfo);
 
             if (creatureBoundsChanged && sABConfig.IsLevelScalingEnabled() && mapInfo->creatures.size() > 1)
             {
                 mapInfo->mapConfigTime = GetCurrentAutoBalanceConfigTime();
-                RescaleMapCreatures(map);
+                mapInfo->creatureRescalePending = true;
             }
         }
         else
@@ -1039,7 +1139,7 @@ void AutoBalanceManager::OnCreatureAdd(Creature* creature)
             // Summons scale from their own captured native stats without altering map bounds or averages
             cInfo->isTemporarySummon = true;
             mapInfo->summons.insert(creature->GetObjectGuid());
-            AutoBalanceScaling::CalculateMultipliers(map, creature, *mapInfo, *cInfo);
+            AutoBalanceScaling::CalculateMultipliers(map, creature, *mapInfo, *cInfo, context);
             AutoBalanceScaling::ApplyCreatureStats(creature, *cInfo);
         }
     }
@@ -1312,7 +1412,17 @@ void AutoBalanceManager::OnMapUpdate(Map* map, uint32 diff)
             mapInfo->syncStatePending = true;
         }
 
-        if (mapInfo->playerUnlinkPending)
+        if (mapInfo->configPending)
+        {
+            RefreshMapSettings(map, *mapInfo);
+            mapInfo->configPending = false;
+            mapInfo->playerUnlinkPending = false;
+            UpdateMapPlayerCounts(map, *mapInfo);
+            needsRescale = mapInfo->enabled;
+            needsRestore = !mapInfo->enabled;
+            mapInfo->syncStatePending = true;
+        }
+        else if (mapInfo->playerUnlinkPending)
         {
             mapInfo->playerUnlinkPending = false;
             uint8 const oldCount = mapInfo->playerCount;
@@ -1329,16 +1439,10 @@ void AutoBalanceManager::OnMapUpdate(Map* map, uint32 diff)
             }
         }
 
-        if (mapInfo->configPending)
+        if (mapInfo->creatureRescalePending)
         {
-            RefreshMapSettings(map, *mapInfo);
-            mapInfo->configPending = false;
-            UpdateMapPlayerCounts(map, *mapInfo);
-            if (mapInfo->enabled)
-                needsRescale = true;
-            else
-                needsRestore = true;
-            mapInfo->syncStatePending = true;
+            mapInfo->creatureRescalePending = false;
+            needsRescale = needsRescale || mapInfo->enabled;
         }
 
         if (mapInfo->notifyPending)
@@ -1794,7 +1898,10 @@ bool AutoBalanceManager::RequestTuneInstance(Player* player, AutoBalanceInstance
         if (!CanPlayerTune(player, map, *mapInfo, outMessage))
             return false;
 
-        mapInfo->overrides = newOverrides;
+        // Preserve live mob/boss stat overrides so legacy tune never clobbers them
+        AutoBalanceInstanceOverrides merged = newOverrides;
+        CopyStatOverrides(mapInfo->overrides, merged);
+        mapInfo->overrides = merged;
         mapInfo->mapConfigTime = GetCurrentAutoBalanceConfigTime();
         mapInfo->configPending = true;
         mapInfo->syncStatePending = true;
@@ -1808,6 +1915,115 @@ bool AutoBalanceManager::RequestTuneInstance(Player* player, AutoBalanceInstance
     }
 
     outMessage = "Custom instance tuning applied.";
+    return true;
+}
+
+bool AutoBalanceManager::RequestUpdateStats(Player* player, AutoBalanceInstanceOverrides const& statOverrides, bool hasInstanceGuard, uint32 expectedMapId, uint32 expectedInstanceId, std::string& outMessage)
+{
+    if (!player)
+    {
+        outMessage = "Invalid player.";
+        return false;
+    }
+
+    AutoBalanceInstanceOverrides normalized;
+    if (!ValidateAndNormalizeStatOverrides(statOverrides, normalized, outMessage))
+        return false;
+
+    Map* map = player->GetMap();
+    MapInfoPtr mapInfo = GetMapInfo(map);
+    if (!map || !map->IsDungeon() || !mapInfo)
+    {
+        outMessage = "You must be inside an AutoBalance-scaled dungeon or raid.";
+        return false;
+    }
+
+    if (hasInstanceGuard && (map->GetId() != expectedMapId || map->GetInstanceId() != expectedInstanceId))
+    {
+        outMessage = "Instance changed; stale stat request ignored.";
+        return false;
+    }
+
+    bool deferredCombat = false;
+    {
+        std::lock_guard<std::recursive_mutex> guard(mapInfo->stateLock);
+        if (!CanPlayerTune(player, map, *mapInfo, outMessage))
+            return false;
+
+        if (!CopyStatOverrides(normalized, mapInfo->overrides))
+        {
+            outMessage = "Live stat overrides are already set to these values.";
+            return true;
+        }
+        deferredCombat = mapInfo->anyPlayerInCombat || mapInfo->combatLocked;
+        mapInfo->mapConfigTime = GetCurrentAutoBalanceConfigTime();
+        mapInfo->creatureRescalePending = true;
+        mapInfo->syncStatePending = true;
+        if (sABConfig.IsPresetsNotifyOnChange())
+        {
+            mapInfo->notifyPending = true;
+            mapInfo->pendingNotifyMessage = AutoBalanceFormatting::StringFormat(
+                "|cffc3dbff [AutoBalance]|r|cffFF8000 {} updated live mob/boss stat overrides.|r",
+                player->GetName());
+        }
+    }
+
+    outMessage = deferredCombat
+        ? "Live stat overrides accepted (creatures in combat will rescale out of combat)."
+        : "Live stat overrides applied.";
+    return true;
+}
+
+bool AutoBalanceManager::RequestResetStats(Player* player, bool hasInstanceGuard, uint32 expectedMapId, uint32 expectedInstanceId, std::string& outMessage)
+{
+    if (!player)
+    {
+        outMessage = "Invalid player.";
+        return false;
+    }
+
+    Map* map = player->GetMap();
+    MapInfoPtr mapInfo = GetMapInfo(map);
+    if (!map || !map->IsDungeon() || !mapInfo)
+    {
+        outMessage = "You must be inside an AutoBalance-scaled dungeon or raid.";
+        return false;
+    }
+
+    if (hasInstanceGuard && (map->GetId() != expectedMapId || map->GetInstanceId() != expectedInstanceId))
+    {
+        outMessage = "Instance changed; stale stat reset ignored.";
+        return false;
+    }
+
+    bool deferredCombat = false;
+    {
+        std::lock_guard<std::recursive_mutex> guard(mapInfo->stateLock);
+        if (!CanPlayerTune(player, map, *mapInfo, outMessage))
+            return false;
+
+        if (!mapInfo->overrides.HasStatOverrides())
+        {
+            outMessage = "Live stat overrides already inherit the preset.";
+            return true;
+        }
+        mapInfo->overrides.ResetStatOverrides();
+        deferredCombat = mapInfo->anyPlayerInCombat || mapInfo->combatLocked;
+        mapInfo->mapConfigTime = GetCurrentAutoBalanceConfigTime();
+        mapInfo->creatureRescalePending = true;
+        mapInfo->syncStatePending = true;
+        if (sABConfig.IsPresetsNotifyOnChange())
+        {
+            mapInfo->notifyPending = true;
+            mapInfo->pendingNotifyMessage = AutoBalanceFormatting::StringFormat(
+                "|cffc3dbff [AutoBalance]|r|cffFF8000 {} reset live mob/boss stat overrides to preset defaults.|r",
+                player->GetName());
+        }
+    }
+
+    outMessage = deferredCombat
+        ? "Live stat overrides reset (creatures in combat will rescale out of combat)."
+        : "Live stat overrides reset to preset defaults.";
     return true;
 }
 
@@ -1872,13 +2088,16 @@ void AutoBalanceManager::SendHelloAndPresetsToPlayer(Player* player) const
     char const* methodName = method == AUTOBALANCE_SCALING_HYBRID ? "hybrid" :
         (method == AUTOBALANCE_SCALING_FIXED ? "fixed" : "dynamic");
     std::string const hello = AutoBalanceFormatting::StringFormat(
-        "HELLO|3|{}|{}|{}|{}|{}|0|{}",
+        "HELLO|3|{}|{}|{}|{}|{}|0|{}|1|{}|{}|{}",
         sABConfig.IsPresetsEnabled() ? 1 : 0,
         sABConfig.IsPresetsAllowChangeInside() ? 1 : 0,
         (sABConfig.IsPresetsAllowCustomOverrides() && (!sABConfig.IsPresetsCustomOverridesGMOnly() || IsPlayerGameMaster(player))) ? 1 : 0,
         static_cast<uint32>(sABConfig.GetPresetsMaxCreatureLevel()),
         static_cast<uint32>(sABConfig.GetPresetsDefaultId()),
-        methodName);
+        methodName,
+        sABConfig.IsPresetsScaleAttackSpeed() ? 1 : 0,
+        sABConfig.IsPresetsScaleVisualSize() ? 1 : 0,
+        sABConfig.IsPresetsScaleRespawn() ? 1 : 0);
     player->SendAddonMessage("TW_AB", hello);
 
     std::vector<AutoBalancePresetDefinition> const presets = sABPresets.GetAllPresets();
@@ -1974,6 +2193,100 @@ void AutoBalanceManager::SendStateToPlayer(Player* player)
         static_cast<int>(ovr.dynamicFloorOverride), static_cast<int>(ovr.dynamicCeilingOverride));
 
     player->SendAddonMessage("TW_AB", state);
+    SendStatsToPlayer(player);
+}
+
+void AutoBalanceManager::SendStatsToPlayer(Player* player)
+{
+    if (!player || !player->GetSession() || player->GetSession()->IsHeadless())
+        return;
+
+    AutoBalancePlayerPreference const pref = GetPlayerPresetPreference(player->GetObjectGuid());
+    Map* map = player->GetMap();
+    bool inInst = false;
+    uint32 const mapId = map ? map->GetId() : 0;
+    uint32 const instId = map ? map->GetInstanceId() : 0;
+    uint8 activePresetId = pref.presetId;
+    bool canTune = false;
+    AutoBalanceInstanceOverrides ovr;
+
+    if (map && map->IsDungeon())
+    {
+        if (MapInfoPtr mapInfo = GetMapInfo(map))
+        {
+            std::string dummyReason;
+            std::lock_guard<std::recursive_mutex> guard(mapInfo->stateLock);
+            if (mapInfo->enabled)
+            {
+                inInst = true;
+                activePresetId = mapInfo->activePresetId;
+                canTune = CanPlayerTune(player, map, *mapInfo, dummyReason);
+                ovr = mapInfo->overrides;
+            }
+        }
+    }
+
+    AutoBalancePresetDefinition const preset = sABPresets.GetPresetOrDefault(activePresetId);
+    bool const presetsOn = sABConfig.IsPresetsEnabled();
+
+    auto Eff = [presetsOn](float ovrVal, float presetVal) -> float
+    {
+        if (!presetsOn)
+            return 1.0f;
+        return (ovrVal >= 0.0f) ? ovrVal : presetVal;
+    };
+
+    std::string const mobOvr = AutoBalanceFormatting::StringFormat("{},{},{},{},{},{},{}",
+        FormatOverrideFloat(ovr.mobHealthOverride),
+        FormatOverrideFloat(ovr.mobDamageOverride),
+        FormatOverrideFloat(ovr.mobManaOverride),
+        FormatOverrideFloat(ovr.mobArmorOverride),
+        FormatOverrideFloat(ovr.mobCCDurationOverride),
+        FormatOverrideFloat(ovr.mobAttackSpeedOverride),
+        FormatOverrideFloat(ovr.mobScaleOverride));
+
+    std::string const mobEff = AutoBalanceFormatting::StringFormat("{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f}",
+        Eff(ovr.mobHealthOverride, preset.mobHealth),
+        Eff(ovr.mobDamageOverride, preset.mobDamage),
+        Eff(ovr.mobManaOverride, preset.mobMana),
+        Eff(ovr.mobArmorOverride, preset.mobArmor),
+        Eff(ovr.mobCCDurationOverride, preset.mobCCDuration),
+        Eff(ovr.mobAttackSpeedOverride, preset.mobAttackSpeed),
+        Eff(ovr.mobScaleOverride, preset.mobScale));
+
+    std::string const bossOvr = AutoBalanceFormatting::StringFormat("{},{},{},{},{},{},{}",
+        FormatOverrideFloat(ovr.bossHealthOverride),
+        FormatOverrideFloat(ovr.bossDamageOverride),
+        FormatOverrideFloat(ovr.bossManaOverride),
+        FormatOverrideFloat(ovr.bossArmorOverride),
+        FormatOverrideFloat(ovr.bossCCDurationOverride),
+        FormatOverrideFloat(ovr.bossAttackSpeedOverride),
+        FormatOverrideFloat(ovr.bossScaleOverride));
+
+    std::string const bossEff = AutoBalanceFormatting::StringFormat("{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f}",
+        Eff(ovr.bossHealthOverride, preset.bossHealth),
+        Eff(ovr.bossDamageOverride, preset.bossDamage),
+        Eff(ovr.bossManaOverride, preset.bossMana),
+        Eff(ovr.bossArmorOverride, preset.bossArmor),
+        Eff(ovr.bossCCDurationOverride, preset.bossCCDuration),
+        Eff(ovr.bossAttackSpeedOverride, preset.bossAttackSpeed),
+        Eff(ovr.bossScaleOverride, preset.bossScale));
+
+    std::string const statsPayload = AutoBalanceFormatting::StringFormat(
+        "STATS|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{:.2f}",
+        inInst ? 1 : 0,
+        mapId,
+        instId,
+        canTune ? 1 : 0,
+        static_cast<uint32>(activePresetId),
+        mobOvr,
+        mobEff,
+        bossOvr,
+        bossEff,
+        FormatOverrideFloat(ovr.respawnOverride),
+        Eff(ovr.respawnOverride, preset.respawnMultiplier));
+
+    player->SendAddonMessage("TW_AB", statsPayload);
 }
 
 void AutoBalanceManager::SendFullSyncToPlayer(Player* player)
@@ -2173,6 +2486,7 @@ void AutoBalanceManager::HandleAddonMessage(Player* player, std::string const& p
                 ovr.levelShift = mapInfo->overrides.levelShift;
                 ovr.dynamicFloorOverride = mapInfo->overrides.dynamicFloorOverride;
                 ovr.dynamicCeilingOverride = mapInfo->overrides.dynamicCeilingOverride;
+                CopyStatOverrides(mapInfo->overrides, ovr);
             }
         }
 

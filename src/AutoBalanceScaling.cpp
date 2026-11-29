@@ -75,29 +75,6 @@ float GetClassLevelMana(uint8 unitClass, uint8 level)
     return static_cast<float>(GetCanonicalClassStats(unitClass, level).mana);
 }
 
-bool IsMapRaidActive(Map* map)
-{
-    if (!map)
-        return false;
-
-    if (map->IsRaid())
-        return true;
-
-    for (const auto& ref : map->GetPlayers())
-    {
-        if (Player* player = ref.getSource())
-        {
-            if (player->IsGameMaster() && !sABConfig.IsCountGameMastersEnabled())
-                continue;
-
-            Group* group = player->GetGroup();
-            if (group && group->isRaidGroup())
-                return true;
-        }
-    }
-    return false;
-}
-
 uint32 GetMapBaseCapacity(Map* map)
 {
     if (!map)
@@ -113,27 +90,9 @@ uint32 GetMapBaseCapacity(Map* map)
     return 5;
 }
 
-uint32 GetMapMaxPlayers(Map* map)
+static uint32 ResolveMapMaxPlayers(Map* map, uint32 activePlayers, bool isRaidGroup)
 {
-    if (!map)
-        return 5;
-
     uint32 const baseCapacity = GetMapBaseCapacity(map);
-
-    uint32 activePlayers = 0;
-    bool isRaidGroup = false;
-    for (const auto& ref : map->GetPlayers())
-    {
-        if (Player* p = ref.getSource())
-        {
-            if (p->IsGameMaster() && !sABConfig.IsCountGameMastersEnabled())
-                continue;
-            ++activePlayers;
-            Group* g = p->GetGroup();
-            if (g && g->isRaidGroup())
-                isRaidGroup = true;
-        }
-    }
 
     // Dynamic Raid Scaling for Dungeons
     if (!map->IsRaid())
@@ -162,6 +121,35 @@ uint32 GetMapMaxPlayers(Map* map)
         return 60;
 
     return baseCapacity;
+}
+
+MapScalingContext GetMapScalingContext(Map* map)
+{
+    if (!map)
+        return {};
+
+    uint32 activePlayers = 0;
+    bool isRaidGroup = false;
+    for (const auto& ref : map->GetPlayers())
+    {
+        if (Player* p = ref.getSource())
+        {
+            if (p->IsGameMaster() && !sABConfig.IsCountGameMastersEnabled())
+                continue;
+            ++activePlayers;
+            Group* g = p->GetGroup();
+            if (g && g->isRaidGroup())
+                isRaidGroup = true;
+        }
+    }
+
+    uint32 const maxPlayers = ResolveMapMaxPlayers(map, activePlayers, isRaidGroup);
+    return {maxPlayers, map->IsRaid() || maxPlayers > 5 || isRaidGroup};
+}
+
+uint32 GetMapMaxPlayers(Map* map)
+{
+    return GetMapScalingContext(map).maxPlayers;
 }
 
 bool ShouldMapBeEnabled(Map* map)
@@ -334,17 +322,15 @@ bool IsCreatureRelevant(Creature* creature)
     return true;
 }
 
-AutoBalanceInflectionPointSettings GetInflectionPointSettings(Map* map, bool isBoss)
+AutoBalanceInflectionPointSettings GetInflectionPointSettings(Map* map, bool isBoss, MapScalingContext const& context)
 {
     uint32 const mapId = map ? map->GetId() : 0;
     AutoBalanceInflectionPointSettings const* overrideSettings = sABConfig.GetMapInflectionOverride(mapId, isBoss);
     if (overrideSettings)
         return *overrideSettings;
 
-    uint32 const maxPlayers = GetMapMaxPlayers(map);
-    bool const isRaid = (map && (map->IsRaid() || maxPlayers > 5 || IsMapRaidActive(map)));
-    AutoBalanceInflectionPointSettings settings = isRaid
-        ? sABConfig.GetRaidInflectionSettings(maxPlayers)
+    AutoBalanceInflectionPointSettings settings = context.isRaid
+        ? sABConfig.GetRaidInflectionSettings(context.maxPlayers)
         : sABConfig.GetDefaultInflectionSettings();
 
     if (isBoss)
@@ -353,7 +339,7 @@ AutoBalanceInflectionPointSettings GetInflectionPointSettings(Map* map, bool isB
     return settings;
 }
 
-AutoBalanceStatModifiers GetStatModifiers(Map* map, Creature* creature, bool isBoss)
+AutoBalanceStatModifiers GetStatModifiers(Map* map, Creature* creature, bool isBoss, MapScalingContext const& context)
 {
     if (creature)
     {
@@ -367,10 +353,8 @@ AutoBalanceStatModifiers GetStatModifiers(Map* map, Creature* creature, bool isB
     if (mOverride)
         return *mOverride;
 
-    uint32 const maxPlayers = GetMapMaxPlayers(map);
-    bool const isRaid = (map && (map->IsRaid() || maxPlayers > 5 || IsMapRaidActive(map)));
-    if (isRaid)
-        return sABConfig.GetRaidStatModifiers(maxPlayers, isBoss);
+    if (context.isRaid)
+        return sABConfig.GetRaidStatModifiers(context.maxPlayers, isBoss);
 
     return isBoss ? sABConfig.GetBossStatModifiers() : sABConfig.GetNormalStatModifiers();
 }
@@ -465,7 +449,9 @@ static uint8 CalculateBaseScaledLevel(AutoBalanceMapInfo const& mapInfo, uint8 u
     }
 
     int const baseCap = (unmodifiedLevel > 60) ? 63 : 60;
-    int const effCap = (effCeiling > 0 || levelShift > 0)
+    bool const useNativeCap = sABConfig.GetLevelScalingMethod() == AUTOBALANCE_SCALING_HYBRID &&
+        levelShift == 0 && !hasFloorCeilOverride;
+    int const effCap = !useNativeCap && (effCeiling > 0 || levelShift > 0)
         ? std::max(baseCap, std::min(maxLvl, playerLevel + effCeiling)) : baseCap;
     return static_cast<uint8>(std::max(1, std::min(effCap, targetLevel)));
 }
@@ -661,27 +647,29 @@ void InitializeCreatureBaseData(Creature* creature, AutoBalanceCreatureInfo& cIn
     cInfo.unmodifiedLevel = cInfo.baseData.baseLevel;
     cInfo.selectedLevel = cInfo.baseData.baseLevel;
     cInfo.isBoss = IsBoss(creature);
-    cInfo.entry = creature->GetEntry();
 }
 
-void CalculateMultipliers(Map* map, Creature* creature, AutoBalanceMapInfo const& mapInfo, AutoBalanceCreatureInfo& cInfo)
+void CalculateMultipliers(Map* map, Creature* creature, AutoBalanceMapInfo const& mapInfo,
+                          AutoBalanceCreatureInfo& cInfo, MapScalingContext const& context)
 {
     if (!creature)
         return;
 
     InitializeCreatureBaseData(creature, cInfo);
 
-    uint32 const maxPlayers = GetMapMaxPlayers(map);
+    uint32 const maxPlayers = context.maxPlayers;
     int const forcedCount = sABConfig.GetForcedPlayerCount(creature->GetEntry());
     float effectivePlayers = (forcedCount > 0) ? static_cast<float>(forcedCount) : static_cast<float>(mapInfo.adjustedPlayerCount);
     if (effectivePlayers < 1.0f)
         effectivePlayers = 1.0f;
 
-    AutoBalanceInflectionPointSettings const inflection = GetInflectionPointSettings(map, cInfo.isBoss);
-    AutoBalanceStatModifiers const statMod = GetStatModifiers(map, creature, cInfo.isBoss);
+    AutoBalanceInflectionPointSettings const inflection = GetInflectionPointSettings(map, cInfo.isBoss, context);
+    AutoBalanceStatModifiers const statMod = GetStatModifiers(map, creature, cInfo.isBoss, context);
 
     float const defaultMultiplier = GetDefaultMultiplier(maxPlayers, effectivePlayers, inflection);
 
+    float basePresetHp = 1.0f;
+    float basePresetDmg = 1.0f;
     float presetHp = 1.0f;
     float presetDmg = 1.0f;
     float presetMana = 1.0f;
@@ -693,28 +681,36 @@ void CalculateMultipliers(Map* map, Creature* creature, AutoBalanceMapInfo const
     if (sABConfig.IsPresetsEnabled())
     {
         AutoBalancePresetDefinition const preset = sABPresets.GetPresetOrDefault(mapInfo.activePresetId);
+        AutoBalanceInstanceOverrides const& ovr = mapInfo.overrides;
         if (cInfo.isBoss)
         {
-            presetHp     = preset.bossHealth;
-            presetDmg    = preset.bossDamage;
-            presetMana   = preset.bossMana;
-            presetArmor  = preset.bossArmor;
-            presetCC     = preset.bossCCDuration;
-            presetAtkSpd = preset.bossAttackSpeed;
-            presetScale  = preset.bossScale;
+            basePresetHp  = preset.bossHealth;
+            basePresetDmg = preset.bossDamage;
+            presetHp      = (ovr.bossHealthOverride >= 0.0f)      ? ovr.bossHealthOverride      : preset.bossHealth;
+            presetDmg     = (ovr.bossDamageOverride >= 0.0f)      ? ovr.bossDamageOverride      : preset.bossDamage;
+            presetMana    = (ovr.bossManaOverride >= 0.0f)        ? ovr.bossManaOverride        : preset.bossMana;
+            presetArmor   = (ovr.bossArmorOverride >= 0.0f)       ? ovr.bossArmorOverride       : preset.bossArmor;
+            presetCC      = (ovr.bossCCDurationOverride >= 0.0f)  ? ovr.bossCCDurationOverride  : preset.bossCCDuration;
+            presetAtkSpd  = (ovr.bossAttackSpeedOverride >= 0.0f) ? ovr.bossAttackSpeedOverride : preset.bossAttackSpeed;
+            presetScale   = (ovr.bossScaleOverride >= 0.0f)       ? ovr.bossScaleOverride       : preset.bossScale;
         }
         else
         {
-            presetHp     = preset.mobHealth;
-            presetDmg    = preset.mobDamage;
-            presetMana   = preset.mobMana;
-            presetArmor  = preset.mobArmor;
-            presetCC     = preset.mobCCDuration;
-            presetAtkSpd = preset.mobAttackSpeed;
-            presetScale  = preset.mobScale;
+            basePresetHp  = preset.mobHealth;
+            basePresetDmg = preset.mobDamage;
+            presetHp      = (ovr.mobHealthOverride >= 0.0f)       ? ovr.mobHealthOverride       : preset.mobHealth;
+            presetDmg     = (ovr.mobDamageOverride >= 0.0f)       ? ovr.mobDamageOverride       : preset.mobDamage;
+            presetMana    = (ovr.mobManaOverride >= 0.0f)         ? ovr.mobManaOverride         : preset.mobMana;
+            presetArmor   = (ovr.mobArmorOverride >= 0.0f)        ? ovr.mobArmorOverride        : preset.mobArmor;
+            presetCC      = (ovr.mobCCDurationOverride >= 0.0f)   ? ovr.mobCCDurationOverride   : preset.mobCCDuration;
+            presetAtkSpd  = (ovr.mobAttackSpeedOverride >= 0.0f)  ? ovr.mobAttackSpeedOverride  : preset.mobAttackSpeed;
+            presetScale   = (ovr.mobScaleOverride >= 0.0f)        ? ovr.mobScaleOverride        : preset.mobScale;
         }
-        presetRespawn = preset.respawnMultiplier;
+        presetRespawn = (ovr.respawnOverride >= 0.0f) ? ovr.respawnOverride : preset.respawnMultiplier;
     }
+
+    float const baselineDamageMult = std::max(sABConfig.GetMinDamageModifier(), defaultMultiplier * statMod.global * statMod.damage * basePresetDmg);
+    float const baselineHealthMult = std::max(sABConfig.GetMinHPModifier(), defaultMultiplier * statMod.global * statMod.health * basePresetHp);
 
     cInfo.damageMultiplier = std::max(sABConfig.GetMinDamageModifier(), defaultMultiplier * statMod.global * statMod.damage * presetDmg);
     cInfo.healthMultiplier = std::max(sABConfig.GetMinHPModifier(), defaultMultiplier * statMod.global * statMod.health * presetHp);
@@ -736,6 +732,9 @@ void CalculateMultipliers(Map* map, Creature* creature, AutoBalanceMapInfo const
         (mapInfo.overrides.levelShift >= -3 && mapInfo.overrides.levelShift <= 3);
     bool const hasFloorCeilOverride = sABConfig.IsPresetsEnabled() &&
         (mapInfo.overrides.dynamicFloorOverride >= 0 || mapInfo.overrides.dynamicCeilingOverride >= 0);
+
+    float baselineScaledHealth = baselineHealthMult;
+    float baselineScaledDamage = baselineDamageMult;
 
     // Level scaling calculations using authentic Vanilla creature class-level stats
     if ((mapInfo.isLevelScalingEnabled || levelMode != AB_LEVEL_MODE_INHERIT || hasLevelShift || hasFloorCeilOverride) && !cInfo.neverLevelScale)
@@ -769,12 +768,19 @@ void CalculateMultipliers(Map* map, Creature* creature, AutoBalanceMapInfo const
             cInfo.scaledArmorMultiplier  = std::max(0.0f, cInfo.armorMultiplier * armorRatio);
             cInfo.scaledManaMultiplier   = (cInfo.baseData.baseMana > 0) ? (cInfo.manaMultiplier * manaRatio) : 0.0f;
 
+            baselineScaledHealth = std::max(sABConfig.GetMinHPModifier(), baselineHealthMult * hpRatio);
+            baselineScaledDamage = std::max(sABConfig.GetMinDamageModifier(), baselineDamageMult * dmgRatio);
+
             if (newLvl > origLvl)
             {
                 if (cInfo.scaledHealthMultiplier < cInfo.healthMultiplier)
                     cInfo.scaledHealthMultiplier = cInfo.healthMultiplier;
                 if (cInfo.scaledDamageMultiplier < cInfo.damageMultiplier)
                     cInfo.scaledDamageMultiplier = cInfo.damageMultiplier;
+                if (baselineScaledHealth < baselineHealthMult)
+                    baselineScaledHealth = baselineHealthMult;
+                if (baselineScaledDamage < baselineDamageMult)
+                    baselineScaledDamage = baselineDamageMult;
             }
         }
         else
@@ -795,7 +801,8 @@ void CalculateMultipliers(Map* map, Creature* creature, AutoBalanceMapInfo const
         cInfo.scaledDamageMultiplier = cInfo.damageMultiplier;
     }
 
-    float const avgHealthDamageMultipliers = (cInfo.scaledHealthMultiplier + cInfo.scaledDamageMultiplier) / 2.0f;
+    // Keep dynamic XP/gold rewards independent from live mob/boss stat overrides
+    float const avgHealthDamageMultipliers = (baselineScaledHealth + baselineScaledDamage) / 2.0f;
     float const presetXpMult   = GetEffectiveXPMultiplier(mapInfo);
     float const presetGoldMult = GetEffectiveGoldMultiplier(mapInfo);
 

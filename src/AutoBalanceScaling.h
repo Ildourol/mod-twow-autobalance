@@ -16,18 +16,24 @@ class Player;
 
 namespace AutoBalanceScaling
 {
+    struct MapScalingContext
+    {
+        uint32 maxPlayers = 5;
+        bool isRaid = false;
+    };
+
     bool ShouldMapBeEnabled(Map* map);
     uint32 GetMapBaseCapacity(Map* map);
     uint32 GetMapMaxPlayers(Map* map);
-    bool IsMapRaidActive(Map* map);
+    MapScalingContext GetMapScalingContext(Map* map);
 
     bool IsBoss(Creature* creature);
     bool IsCreatureRelevant(Creature* creature);
     bool IsCreatureFriendlyToAnyPlayer(Creature* creature, Map* map);
     bool IsCreatureWithinPlayerDistance(Creature* creature, Map* map, uint32 distance);
 
-    AutoBalanceInflectionPointSettings GetInflectionPointSettings(Map* map, bool isBoss);
-    AutoBalanceStatModifiers GetStatModifiers(Map* map, Creature* creature, bool isBoss);
+    AutoBalanceInflectionPointSettings GetInflectionPointSettings(Map* map, bool isBoss, MapScalingContext const& context);
+    AutoBalanceStatModifiers GetStatModifiers(Map* map, Creature* creature, bool isBoss, MapScalingContext const& context);
 
     float GetDefaultMultiplier(uint32 maxPlayers, float adjustedPlayerCount, AutoBalanceInflectionPointSettings const& settings);
 
@@ -47,7 +53,8 @@ namespace AutoBalanceScaling
     float GetEffectiveRepMultiplier(AutoBalanceMapInfo const& mapInfo);
 
     void InitializeCreatureBaseData(Creature* creature, AutoBalanceCreatureInfo& cInfo);
-    void CalculateMultipliers(Map* map, Creature* creature, AutoBalanceMapInfo const& mapInfo, AutoBalanceCreatureInfo& cInfo);
+    void CalculateMultipliers(Map* map, Creature* creature, AutoBalanceMapInfo const& mapInfo,
+                              AutoBalanceCreatureInfo& cInfo, MapScalingContext const& context);
     void ApplyCreatureStats(Creature* creature, AutoBalanceCreatureInfo const& cInfo);
     void RestoreCreatureStats(Creature* creature, AutoBalanceCreatureInfo& cInfo);
 }

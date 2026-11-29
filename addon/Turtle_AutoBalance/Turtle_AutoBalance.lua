@@ -94,6 +94,10 @@ local AB = {
     allowCustom = true,
     maxLevel = 65,
     defaultPresetId = 1,
+    statsCap = false,
+    scaleAtkSpd = true,
+    scaleVisualSize = true,
+    scaleRespawn = true,
 
     presets = {},
     incomingPresets = nil,
@@ -107,6 +111,7 @@ local AB = {
     activePresetId = 1,
     prefPresetId = 1,
     canChange = true,
+    canTuneStats = false,
     combatLock = false,
     bossKilled = false,
     players = 0,
@@ -125,6 +130,14 @@ local AB = {
     floorOvr = -1,
     ceilOvr = -1,
     lvlShift = 99,
+
+    statsInstanceKey = "",
+    mobStatOvr = { -1, -1, -1, -1, -1, -1, -1 },
+    mobStatEff = { 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0 },
+    bossStatOvr = { -1, -1, -1, -1, -1, -1, -1 },
+    bossStatEff = { 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0 },
+    respawnOvr = -1,
+    respawnEff = 1.0,
 
     editMobLvlMode = -1,
     editBossLvlMode = -1,
@@ -155,6 +168,7 @@ local UpdateMainUI
 local UpdateHudUI
 local UpdateMinimapPosition
 local PopulateTuningInputs
+local PopulateStatInputs
 
 -- -----------------------------------------------------------------------------
 -- 1. Strict Lua 5.0 String, Color & Helper Utilities
@@ -601,6 +615,17 @@ local function SendResetTune()
     SendSilentAB("reset", "RESET")
 end
 
+local function SendStats(mobList, bossList, respawnVal, mapId, instId)
+    local cmd = "stats set " .. table.concat(mobList, ",") .. " " ..
+        table.concat(bossList, ",") .. " " .. tostring(respawnVal) .. " " ..
+        tostring(mapId or 0) .. ":" .. tostring(instId or 0)
+    SendSilentAB(cmd, "STATS")
+end
+
+local function SendResetStats(mapId, instId)
+    SendSilentAB("stats reset " .. tostring(mapId or 0) .. ":" .. tostring(instId or 0), "STATS")
+end
+
 -- -----------------------------------------------------------------------------
 -- 4. Incoming TW_AB Wire Protocol Handler
 -- -----------------------------------------------------------------------------
@@ -658,6 +683,10 @@ local function HandleAddonMessage(payload)
         AB.allowCustom = (ParseInt(f[5], 1) == 1)
         AB.maxLevel = ParseInt(f[6], 65)
         AB.defaultPresetId = ParseInt(f[7], 1)
+        AB.statsCap = (n >= 10 and ParseInt(f[10], 0) == 1)
+        if n >= 11 then AB.scaleAtkSpd = (ParseInt(f[11], 1) == 1) end
+        if n >= 12 then AB.scaleVisualSize = (ParseInt(f[12], 1) == 1) end
+        if n >= 13 then AB.scaleRespawn = (ParseInt(f[13], 1) == 1) end
         AB.serverSynced = true
         AB.incomingPresets = {}
         if AB.ackMessage == "Waiting for server sync..." then
@@ -764,6 +793,32 @@ local function HandleAddonMessage(payload)
         UpdateMainUI()
         UpdateHudUI()
 
+    elseif op == "STATS" and n >= 12 then
+        local inInstFlag = (ParseInt(f[2], 0) == 1)
+        local sMapId = ParseInt(f[3], 0)
+        local sInstId = ParseInt(f[4], 0)
+        local newInstKey = inInstFlag and (tostring(sMapId) .. ":" .. tostring(sInstId)) or ""
+        local instChanged = (newInstKey ~= AB.statsInstanceKey)
+        AB.statsInstanceKey = newInstKey
+        AB.canTuneStats = (ParseInt(f[5], 0) == 1)
+
+        local mOvr = SplitString(f[7] or "", ",")
+        local mEff = SplitString(f[8] or "", ",")
+        local bOvr = SplitString(f[9] or "", ",")
+        local bEff = SplitString(f[10] or "", ",")
+        for i = 1, 7 do
+            AB.mobStatOvr[i] = ParseFloat(mOvr[i], -1)
+            AB.mobStatEff[i] = ParseFloat(mEff[i], 1.0)
+            AB.bossStatOvr[i] = ParseFloat(bOvr[i], -1)
+            AB.bossStatEff[i] = ParseFloat(bEff[i], 1.0)
+        end
+        AB.respawnOvr = ParseFloat(f[11], -1)
+        AB.respawnEff = ParseFloat(f[12], 1.0)
+        AB.statsCap = true
+        AB.serverSynced = true
+        PopulateStatInputs(instChanged)
+        UpdateMainUI()
+
     elseif op == "ENTER" and n >= 6 then
         AB.inInst = true
         AB.mapId = ParseInt(f[2], 0)
@@ -865,6 +920,101 @@ PopulateTuningInputs = function(forceReset)
     end
 end
 
+local STAT_BOX_NAMES = {
+    mob = {
+        "TurtleAutoBalanceMobHpBox",
+        "TurtleAutoBalanceMobDmgBox",
+        "TurtleAutoBalanceMobManaBox",
+        "TurtleAutoBalanceMobArmorBox",
+        "TurtleAutoBalanceMobCCBox",
+        "TurtleAutoBalanceMobAtkBox",
+        "TurtleAutoBalanceMobScaleBox"
+    },
+    boss = {
+        "TurtleAutoBalanceBossHpBox",
+        "TurtleAutoBalanceBossDmgBox",
+        "TurtleAutoBalanceBossManaBox",
+        "TurtleAutoBalanceBossArmorBox",
+        "TurtleAutoBalanceBossCCBox",
+        "TurtleAutoBalanceBossAtkBox",
+        "TurtleAutoBalanceBossScaleBox"
+    }
+}
+
+local STAT_EFF_NAMES = {
+    mob = {
+        "TurtleAutoBalanceMobHpEff",
+        "TurtleAutoBalanceMobDmgEff",
+        "TurtleAutoBalanceMobManaEff",
+        "TurtleAutoBalanceMobArmorEff",
+        "TurtleAutoBalanceMobCCEff",
+        "TurtleAutoBalanceMobAtkEff",
+        "TurtleAutoBalanceMobScaleEff"
+    },
+    boss = {
+        "TurtleAutoBalanceBossHpEff",
+        "TurtleAutoBalanceBossDmgEff",
+        "TurtleAutoBalanceBossManaEff",
+        "TurtleAutoBalanceBossArmorEff",
+        "TurtleAutoBalanceBossCCEff",
+        "TurtleAutoBalanceBossAtkEff",
+        "TurtleAutoBalanceBossScaleEff"
+    }
+}
+
+local function FormatStatInputValue(val)
+    if val == nil or val < 0 then
+        return "-1"
+    end
+    return string.format("%.2f", val)
+end
+
+local function FormatStatEffLabel(effVal, ovrVal, featureEnabled)
+    if featureEnabled == false then
+        return "|cffff6644(Off)|r"
+    end
+    local txt = string.format("(%.2fx)", effVal or 1.0)
+    if ovrVal ~= nil and ovrVal >= 0 then
+        return "|cff44ff44" .. txt .. "|r"
+    end
+    return "|cff999999" .. txt .. "|r"
+end
+
+PopulateStatInputs = function(forceReset)
+    for i = 1, 7 do
+        local mBox = getglobal(STAT_BOX_NAMES.mob[i])
+        local bBox = getglobal(STAT_BOX_NAMES.boss[i])
+        local mTxt = forceReset and "-1" or FormatStatInputValue(AB.mobStatOvr[i])
+        local bTxt = forceReset and "-1" or FormatStatInputValue(AB.bossStatOvr[i])
+        if forceReset then
+            if mBox then mBox:SetText(mTxt) end
+            if bBox then bBox:SetText(bTxt) end
+        else
+            SetEditBoxIfUnfocused(mBox, mTxt)
+            SetEditBoxIfUnfocused(bBox, bTxt)
+        end
+
+        local featOn = true
+        if i == 6 then featOn = AB.scaleAtkSpd end
+        if i == 7 then featOn = AB.scaleVisualSize end
+
+        local mEff = getglobal(STAT_EFF_NAMES.mob[i])
+        local bEff = getglobal(STAT_EFF_NAMES.boss[i])
+        if mEff then mEff:SetText(FormatStatEffLabel(AB.mobStatEff[i], AB.mobStatOvr[i], featOn)) end
+        if bEff then bEff:SetText(FormatStatEffLabel(AB.bossStatEff[i], AB.bossStatOvr[i], featOn)) end
+    end
+
+    local rTxt = forceReset and "-1" or FormatStatInputValue(AB.respawnOvr)
+    if forceReset then
+        if TurtleAutoBalanceRespawnBox then TurtleAutoBalanceRespawnBox:SetText(rTxt) end
+    else
+        SetEditBoxIfUnfocused(TurtleAutoBalanceRespawnBox, rTxt)
+    end
+    if TurtleAutoBalanceRespawnEff then
+        TurtleAutoBalanceRespawnEff:SetText(FormatStatEffLabel(AB.respawnEff, AB.respawnOvr, AB.scaleRespawn))
+    end
+end
+
 local function UpdateTuningLayout()
     if not TurtleAutoBalanceFrame or not TurtleAutoBalanceTuningPanel then
         return
@@ -872,7 +1022,7 @@ local function UpdateTuningLayout()
     local open = TurtleAutoBalanceDB and TurtleAutoBalanceDB.tuningOpen
     if open then
         TurtleAutoBalanceTuningPanel:Show()
-        TurtleAutoBalanceFrame:SetHeight(642)
+        TurtleAutoBalanceFrame:SetHeight(700)
         if TurtleAutoBalanceToggleTuningBtn then
             TurtleAutoBalanceToggleTuningBtn:SetText("<< Hide Tuning")
         end
@@ -893,6 +1043,7 @@ local function UpdateTuningLayout()
     end
 
     local canTune = AB.allowCustom and AB.inInst and AB.canChange
+    local canStats = AB.statsCap and canTune and AB.canTuneStats
     local tuneBtns = {
         TurtleAutoBalanceApplyTuneBtn,
         TurtleAutoBalanceResetTuneBtn
@@ -905,6 +1056,35 @@ local function UpdateTuningLayout()
             else
                 b:Disable()
             end
+        end
+    end
+
+    local statBtns = {
+        TurtleAutoBalanceApplyStatsBtn,
+        TurtleAutoBalanceResetStatsBtn
+    }
+    for i = 1, table.getn(statBtns) do
+        local b = statBtns[i]
+        if b then
+            if canStats then
+                b:Enable()
+            else
+                b:Disable()
+            end
+        end
+    end
+
+    if TurtleAutoBalanceStatsStatusText then
+        if not AB.statsCap then
+            TurtleAutoBalanceStatsStatusText:SetText("|cffff6644Server does not support live mob/boss stat overrides.|r")
+        elseif not AB.allowCustom then
+            TurtleAutoBalanceStatsStatusText:SetText("|cffff6644Custom overrides disabled by server.|r")
+        elseif not AB.inInst then
+            TurtleAutoBalanceStatsStatusText:SetText("|cffaaaaaaEnter a dungeon or raid to edit live mob/boss stats.|r")
+        elseif not AB.canChange or not AB.canTuneStats then
+            TurtleAutoBalanceStatsStatusText:SetText("|cffffaa22" .. GetLockReason() .. "|r")
+        else
+            TurtleAutoBalanceStatsStatusText:SetText("|cff99ccffPreset scalar overrides (0.8x atk = faster attacks)|r")
         end
     end
 end
@@ -1565,7 +1745,24 @@ local CONTROL_TOOLTIPS = {
         "Next Preset",
         "Quick-cycles one tier harder (applies immediately if inside an editable instance, or updates your Preferred Default outside).",
         "Tip: Click the main HUD pill body to open the full window."
-    }
+    },
+    stat_mob_hp = { "Mob Health Multiplier", "Preset scalar for normal creature Health (0.05..20.0, or -1 to inherit). Final HP also reflects population scaling, server floors, and level scaling." },
+    stat_mob_dmg = { "Mob Damage Multiplier", "Preset scalar for normal creature Damage (0.05..20.0, or -1 to inherit). Feeds weapon stats and qualifying spell hooks." },
+    stat_mob_mana = { "Mob Mana Multiplier", "Preset scalar for normal creature Mana (0.05..20.0, or -1 to inherit). Applies to creatures with base mana." },
+    stat_mob_armor = { "Mob Armor Multiplier", "Preset scalar for normal creature Armor (0.05..20.0, or -1 to inherit)." },
+    stat_mob_cc = { "Mob CC Duration Multiplier", "Preset scalar for crowd-control duration applied by normal creatures onto players (0.10..5.0, or -1 to inherit). Applies to newly applied non-permanent CC auras." },
+    stat_mob_atk = { "Mob Attack Interval Multiplier", "Preset scalar for normal creature attack interval (0.25..3.0, or -1 to inherit). Lower values mean shorter waits (0.8x = faster attacks). Gated by server config." },
+    stat_mob_scale = { "Mob Visual Scale Multiplier", "Preset scalar for normal creature model size (0.25..3.0, or -1 to inherit). Gated by server config." },
+    stat_boss_hp = { "Boss Health Multiplier", "Preset scalar for boss Health (0.05..20.0, or -1 to inherit). Final HP also reflects population scaling, server floors, and level scaling." },
+    stat_boss_dmg = { "Boss Damage Multiplier", "Preset scalar for boss Damage (0.05..20.0, or -1 to inherit). Feeds weapon stats and qualifying spell hooks." },
+    stat_boss_mana = { "Boss Mana Multiplier", "Preset scalar for boss Mana (0.05..20.0, or -1 to inherit). Applies to bosses with base mana." },
+    stat_boss_armor = { "Boss Armor Multiplier", "Preset scalar for boss Armor (0.05..20.0, or -1 to inherit)." },
+    stat_boss_cc = { "Boss CC Duration Multiplier", "Preset scalar for crowd-control duration applied by bosses onto players (0.10..5.0, or -1 to inherit). Applies to newly applied non-permanent CC auras." },
+    stat_boss_atk = { "Boss Attack Interval Multiplier", "Preset scalar for boss attack interval (0.25..3.0, or -1 to inherit). Lower values mean shorter waits (0.8x = faster attacks). Gated by server config." },
+    stat_boss_scale = { "Boss Visual Scale Multiplier", "Preset scalar for boss model size (0.25..3.0, or -1 to inherit). Gated by server config." },
+    stat_respawn = { "Instance Respawn Delay Multiplier", "Shared instance-wide respawn delay multiplier (0.10..10.0, or -1 to inherit). Updates future death timers; does not alter already-scheduled respawns. Gated by server config." },
+    stats_apply = { "Apply Live Stat Overrides", "Validates all Mob, Boss, and Respawn fields and applies them atomically to the current instance while keeping XP/gold rewards independent." },
+    stats_reset = { "Reset Live Stat Overrides", "Resets all Mob, Boss, and Respawn stat overrides back to -1 (inherit from active preset) without changing your preset, level rules, or reward rates." }
 }
 
 function TurtleAutoBalance_ShowControlTip(owner, key)
@@ -1630,6 +1827,7 @@ function TurtleAutoBalance_OnLoad()
         TurtleAutoBalanceFrame:Hide()
     end
     PopulateTuningInputs(true)
+    PopulateStatInputs(true)
 end
 
 function TurtleAutoBalance_OnHudLoad()
@@ -1909,7 +2107,7 @@ function TurtleAutoBalance_ShowLevelShiftTip(owner)
     GameTooltip:ClearLines()
     GameTooltip:AddLine("Creature Level Shift (-3 to +3)", 1, 0.82, 0)
     if AB.levelScalingMethod == "hybrid" then
-        GameTooltip:AddLine("Hybrid uses the weighted group average with a 25% pull toward the highest eligible player.", 0.7, 0.88, 1.0, 1)
+        GameTooltip:AddLine("Hybrid uses the average eligible player level. The server can include bots by weight.", 0.7, 0.88, 1.0, 1)
     elseif AB.levelScalingMethod == "dynamic" then
         GameTooltip:AddLine("Dynamic uses the highest player level and preserves creature level differences.", 0.7, 0.88, 1.0, 1)
     end
@@ -2070,6 +2268,7 @@ function TurtleAutoBalance_ResetTune()
         return
     end
     PopulateTuningInputs(true)
+    PopulateStatInputs(true)
     SendResetTune()
     AB.ackOk = nil
     AB.ackMessage = "Resetting overrides back to preset defaults..."
@@ -2078,6 +2277,124 @@ end
 
 function TurtleAutoBalance_ClearTuneInputs()
     PopulateTuningInputs(true)
+    PopulateStatInputs(true)
+    UpdateMainUI()
+end
+
+local function ReadStatInputStrict(box, label)
+    if not box then
+        return "-1", true
+    end
+    local raw = TrimString(box:GetText() or "")
+    local lower = string.lower(raw)
+    if raw == "" or lower == "-1" or lower == "inherit" or lower == "preset" then
+        return "-1", true
+    end
+    local num = tonumber(raw)
+    if num == nil then
+        return nil, false, label .. " must be a number or -1 to inherit."
+    end
+    if num < 0 then
+        return "-1", true
+    end
+    return string.format("%.2f", num), true
+end
+
+local function ClearAllStatBoxFocus()
+    for i = 1, 7 do
+        local mBox = getglobal(STAT_BOX_NAMES.mob[i])
+        local bBox = getglobal(STAT_BOX_NAMES.boss[i])
+        if mBox then mBox:ClearFocus() end
+        if bBox then bBox:ClearFocus() end
+    end
+    if TurtleAutoBalanceRespawnBox then
+        TurtleAutoBalanceRespawnBox:ClearFocus()
+    end
+end
+
+function TurtleAutoBalance_ApplyStats()
+    if not AB.statsCap then
+        AB.ackOk = false
+        AB.ackMessage = "Server does not support live mob/boss stat overrides."
+        UpdateMainUI()
+        return
+    end
+    if not AB.allowCustom then
+        AB.ackOk = false
+        AB.ackMessage = "Custom tuning is disabled by server configuration (allowCustom=0)."
+        UpdateMainUI()
+        return
+    end
+    if not AB.inInst or not AB.canChange or not AB.canTuneStats then
+        AB.ackOk = false
+        AB.ackMessage = GetLockReason()
+        UpdateMainUI()
+        return
+    end
+
+    local mobLabels = { "Mob Health", "Mob Damage", "Mob Mana", "Mob Armor", "Mob CC", "Mob Atk Interval", "Mob Scale" }
+    local bossLabels = { "Boss Health", "Boss Damage", "Boss Mana", "Boss Armor", "Boss CC", "Boss Atk Interval", "Boss Scale" }
+    local mobOut = {}
+    local bossOut = {}
+
+    for i = 1, 7 do
+        local mVal, mOk, mErr = ReadStatInputStrict(getglobal(STAT_BOX_NAMES.mob[i]), mobLabels[i])
+        if not mOk then
+            AB.ackOk = false
+            AB.ackMessage = mErr
+            UpdateMainUI()
+            return
+        end
+        local bVal, bOk, bErr = ReadStatInputStrict(getglobal(STAT_BOX_NAMES.boss[i]), bossLabels[i])
+        if not bOk then
+            AB.ackOk = false
+            AB.ackMessage = bErr
+            UpdateMainUI()
+            return
+        end
+        mobOut[i] = mVal
+        bossOut[i] = bVal
+    end
+
+    local rVal, rOk, rErr = ReadStatInputStrict(TurtleAutoBalanceRespawnBox, "Respawn Delay")
+    if not rOk then
+        AB.ackOk = false
+        AB.ackMessage = rErr
+        UpdateMainUI()
+        return
+    end
+
+    ClearAllStatBoxFocus()
+    SendStats(mobOut, bossOut, rVal, AB.mapId, AB.instId)
+    AB.ackOk = nil
+    AB.ackMessage = "Applying live mob & boss stat overrides..."
+    UpdateMainUI()
+end
+
+function TurtleAutoBalance_ResetStats()
+    if not AB.statsCap then
+        AB.ackOk = false
+        AB.ackMessage = "Server does not support live mob/boss stat overrides."
+        UpdateMainUI()
+        return
+    end
+    if not AB.allowCustom then
+        AB.ackOk = false
+        AB.ackMessage = "Custom tuning is disabled by server configuration (allowCustom=0)."
+        UpdateMainUI()
+        return
+    end
+    if not AB.inInst or not AB.canChange or not AB.canTuneStats then
+        AB.ackOk = false
+        AB.ackMessage = GetLockReason()
+        UpdateMainUI()
+        return
+    end
+
+    ClearAllStatBoxFocus()
+    SendResetStats(AB.mapId, AB.instId)
+    AB.ackOk = nil
+    AB.ackMessage = "Resetting mob & boss stat overrides to preset defaults..."
     UpdateMainUI()
 end
 

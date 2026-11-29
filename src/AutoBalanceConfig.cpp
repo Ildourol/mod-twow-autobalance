@@ -452,6 +452,7 @@ void AutoBalanceConfig::Load()
     m_levelScalingMethod = (lMethod == "fixed") ? AUTOBALANCE_SCALING_FIXED : AUTOBALANCE_SCALING_DYNAMIC;
     if (lMethod == "hybrid")
         m_levelScalingMethod = AUTOBALANCE_SCALING_HYBRID;
+    m_hybridIncludeBots = sConfig.GetBoolDefault("AutoBalance.LevelScaling.Hybrid.IncludeBots", false);
 
     m_levelScalingSkipHigherLevels = ClampConfigUint8(sConfig.GetIntDefault("AutoBalance.LevelScaling.SkipHigherLevels", 3));
     m_levelScalingSkipLowerLevels = ClampConfigUint8(sConfig.GetIntDefault("AutoBalance.LevelScaling.SkipLowerLevels", 5));

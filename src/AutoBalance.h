@@ -62,13 +62,65 @@ struct AutoBalanceInstanceOverrides
     int8  dynamicFloorOverride   = -1;    // -1 = inherit server DynamicLevel.Floor.*; 0..5 = live Floor
     int8  dynamicCeilingOverride = -1;    // -1 = inherit server DynamicLevel.Ceiling.*; 0..3 = live Ceiling
 
+    // Live per-stat overrides (< 0.0f = inherit from active preset)
+    float mobHealthOverride       = -1.0f;
+    float mobDamageOverride       = -1.0f;
+    float mobManaOverride         = -1.0f;
+    float mobArmorOverride        = -1.0f;
+    float mobCCDurationOverride   = -1.0f;
+    float mobAttackSpeedOverride  = -1.0f;
+    float mobScaleOverride        = -1.0f;
+
+    float bossHealthOverride      = -1.0f;
+    float bossDamageOverride      = -1.0f;
+    float bossManaOverride        = -1.0f;
+    float bossArmorOverride       = -1.0f;
+    float bossCCDurationOverride  = -1.0f;
+    float bossAttackSpeedOverride = -1.0f;
+    float bossScaleOverride       = -1.0f;
+
+    float respawnOverride         = -1.0f;
+
+    bool HasStatOverrides() const
+    {
+        return mobHealthOverride >= 0.0f || mobDamageOverride >= 0.0f ||
+               mobManaOverride >= 0.0f || mobArmorOverride >= 0.0f ||
+               mobCCDurationOverride >= 0.0f || mobAttackSpeedOverride >= 0.0f ||
+               mobScaleOverride >= 0.0f ||
+               bossHealthOverride >= 0.0f || bossDamageOverride >= 0.0f ||
+               bossManaOverride >= 0.0f || bossArmorOverride >= 0.0f ||
+               bossCCDurationOverride >= 0.0f || bossAttackSpeedOverride >= 0.0f ||
+               bossScaleOverride >= 0.0f ||
+               respawnOverride >= 0.0f;
+    }
+
+    void ResetStatOverrides()
+    {
+        mobHealthOverride       = -1.0f;
+        mobDamageOverride       = -1.0f;
+        mobManaOverride         = -1.0f;
+        mobArmorOverride        = -1.0f;
+        mobCCDurationOverride   = -1.0f;
+        mobAttackSpeedOverride  = -1.0f;
+        mobScaleOverride        = -1.0f;
+        bossHealthOverride      = -1.0f;
+        bossDamageOverride      = -1.0f;
+        bossManaOverride        = -1.0f;
+        bossArmorOverride       = -1.0f;
+        bossCCDurationOverride  = -1.0f;
+        bossAttackSpeedOverride = -1.0f;
+        bossScaleOverride       = -1.0f;
+        respawnOverride         = -1.0f;
+    }
+
     bool HasAny() const
     {
         return mobLevelMode >= 0 || bossLevelMode >= 0 ||
                dropRateOverride >= 0.0f || extraBossRollsOverride >= 0 ||
                xpOverride >= 0.0f || goldOverride >= 0.0f || repOverride >= 0.0f ||
                dynamicFloorOverride >= 0 || dynamicCeilingOverride >= 0 ||
-               (levelShift >= -3 && levelShift <= 3);
+               (levelShift >= -3 && levelShift <= 3) ||
+               HasStatOverrides();
     }
 };
 
@@ -268,6 +320,7 @@ struct AutoBalanceMapInfo
 
     bool       initialized                    = false;
     bool       configPending                  = false;
+    bool       creatureRescalePending         = false;
 
     uint8      activePresetId                 = 1;
     bool       presetInitialized              = false;

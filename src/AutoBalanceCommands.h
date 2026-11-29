@@ -29,6 +29,7 @@ private:
     static bool HandleLevel(ChatHandler* handler, std::string const& args);
     static bool HandleRates(ChatHandler* handler, std::string const& args);
     static bool HandleTune(ChatHandler* handler, std::string const& args);
+    static bool HandleStats(ChatHandler* handler, std::string const& args);
     static bool HandleSync(ChatHandler* handler);
     static bool HandleReset(ChatHandler* handler);
 };

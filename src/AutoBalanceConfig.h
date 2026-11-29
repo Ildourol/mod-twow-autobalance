@@ -76,6 +76,7 @@ public:
     // Level Scaling
     bool IsLevelScalingEnabled() const { return m_levelScaling; }
     ScalingMethod GetLevelScalingMethod() const { return m_levelScalingMethod; }
+    bool IsHybridIncludeBotsEnabled() const { return m_hybridIncludeBots; }
     uint8 GetLevelScalingSkipHigherLevels() const { return m_levelScalingSkipHigherLevels; }
     uint8 GetLevelScalingSkipLowerLevels() const { return m_levelScalingSkipLowerLevels; }
     uint8 GetDynamicLevelCeiling(bool isRaid) const { return isRaid ? m_dynamicCeilingRaids : m_dynamicCeilingDungeons; }
@@ -217,6 +218,7 @@ private:
 
     bool m_levelScaling = true;
     ScalingMethod m_levelScalingMethod = AUTOBALANCE_SCALING_DYNAMIC;
+    bool m_hybridIncludeBots = false;
     uint8 m_levelScalingSkipHigherLevels = 3;
     uint8 m_levelScalingSkipLowerLevels = 5;
     uint8 m_dynamicCeilingDungeons = 1;

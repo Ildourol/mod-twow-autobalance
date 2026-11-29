@@ -40,8 +40,8 @@ Server administrators can also configure custom preset slots `4..9` in `mod-twow
 
 ### Live `-3` to `+3` Level Shift & Dynamic Floor / Ceiling
 - **Level Shift (`-3..+3`)** keeps the configured windows at `0`. Each positive or negative step translates both the skip window and the scaling window by one level. Creatures in a dungeon whose average native level remains in the skip window keep their original levels.
-- **Hybrid scaling** uses 75% of the weighted average of eligible players in the instance and 25% of the highest weighted player level. Humans weigh 1 and bots follow `CountBots` and `BotWeight`. Hybrid and Dynamic both use the creature's native level difference from the highest-level creature to retain level spread within the configured clamps.
-- **Dynamic Floor (`0..5`) & Ceiling (`0..3`)**: Controls how many levels below (`Floor`) or above (`Ceiling`) the highest player level creatures may scale, matching `mod-twow-item-level-scaling`'s `ItemScaling.Dynamic.Floor.*`, `ItemScaling.Dynamic.Ceiling.*`, and `-3..+3` variance model.
+- **Hybrid scaling** uses the rounded mean level of eligible humans. Set `AutoBalance.LevelScaling.Hybrid.IncludeBots = 1` to include headless bots according to `CountBots` and `BotWeight`. The setting defaults to `0` and affects only Hybrid's level reference. Hybrid preserves native levels inside the skip window and creature level offsets outside it. Automatic targets cap at 60, or 63 for creatures natively above 60. Presets and live tuning can explicitly adjust levels.
+- **Dynamic Floor (`0..5`) & Ceiling (`0..3`)** control how far below or above the group's level reference creatures may scale when the level window applies.
 - **Level Mode Priority Order**: Explicit mob/boss override (`inherit`, `offset`, `fixed`, `player`) > live `-3..+3` `levelShift` > active preset's default level rule.
 - **Level 63+ Extrapolation**: Targets above Vanilla level `63` (up to `AutoBalance.Presets.MaxCreatureLevel`) extrapolate smoothly from canonical class progression tables.
 
@@ -57,6 +57,7 @@ All commands work via `.ab` or `.autobalance`:
 - `.ab level <inherit|offset|fixed|player> [value]` — Set explicit mob/boss level mode override.
 - `.ab rates ...` — Inspect or set explicit XP, gold, loot, or reputation multiplier overrides.
 - `.ab tune ...` — Apply combined level/rate tuning overrides.
+- `.ab stats [show | reset | <mob|boss> <hp|dmg|mana|armor|cc|atk|scale> <val|-1> | respawn <val|-1>]` — Inspect, set, or reset live Mob/Boss stat multipliers and shared respawn delay (`-1` inherits the active preset; dynamic XP/gold rewards remain independent).
 - `.ab sync` — Request immediate `TW_AB` v3 state synchronization with the companion addon.
 - `.ab reset` — Reset active preset, level shift, and tuning overrides back to server defaults.
 - `.ab mapstat` / `.ab map` — Show instance scaling diagnostics, active preset, player count, combat lock, and creature count.

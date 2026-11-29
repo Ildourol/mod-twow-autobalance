@@ -133,6 +133,41 @@ bool ParseCmdModeVal(std::string const& token, int8& outMode, int16& outVal, uin
 
     return true;
 }
+
+bool ParseStatSeptuple(std::string const& token, float (&outVals)[7])
+{
+    size_t start = 0;
+    for (int i = 0; i < 7; ++i)
+    {
+        size_t const comma = token.find(',', start);
+        if (i < 6 && comma == std::string::npos)
+            return false;
+        if (i == 6 && comma != std::string::npos)
+            return false;
+        std::string const part = (i < 6) ? token.substr(start, comma - start) : token.substr(start);
+        if (!ParseStrictFloat(part, outVals[i]))
+            return false;
+        if (i < 6)
+            start = comma + 1;
+    }
+    return true;
+}
+
+bool ParseInstanceGuardToken(std::string const& token, uint32& outMapId, uint32& outInstId)
+{
+    size_t const colon = token.find(':');
+    if (colon == std::string::npos)
+        return false;
+    long m = -1;
+    long inst = -1;
+    if (!ParseStrictInt(token.substr(0, colon), m) || !ParseStrictInt(token.substr(colon + 1), inst))
+        return false;
+    if (m < 0 || inst < 0)
+        return false;
+    outMapId = static_cast<uint32>(m);
+    outInstId = static_cast<uint32>(inst);
+    return true;
+}
 }
 
 AutoBalanceCommandScript::AutoBalanceCommandScript()
@@ -177,13 +212,15 @@ bool AutoBalanceCommandScript::CanExecuteCommand(ChatHandler* handler, char cons
         HandleRates(handler, rest);
     else if (sub == "tune")
         HandleTune(handler, rest);
+    else if (sub == "stats")
+        HandleStats(handler, rest);
     else if (sub == "sync")
         HandleSync(handler);
     else if (sub == "reset")
         HandleReset(handler);
     else
     {
-        handler->SendSysMessage(".ab mapstat / creaturestat / getoffset / setoffset <N> / reload / info / preset [list|<id|key>] / pref <id|key> / levelshift <-3..+3|preset> [floor] [ceil] / level <mob|boss> <mode> [val] / rates <drop|rolls|xp|gold|rep|reset> [val] / tune ... / sync / reset");
+        handler->SendSysMessage(".ab mapstat / creaturestat / getoffset / setoffset <N> / reload / info / preset [list|<id|key>] / pref <id|key> / levelshift <-3..+3|preset> [floor] [ceil] / level <mob|boss> <mode> [val] / rates <drop|rolls|xp|gold|rep|reset> [val] / tune ... / stats ... / sync / reset");
     }
 
     return false; // Handled / claimed
@@ -859,6 +896,243 @@ bool AutoBalanceCommandScript::HandleLevel(ChatHandler* handler, std::string con
     bool const ok = sAutoBalanceMgr.RequestTuneInstance(player, ovr, msg);
     handler->SendSysMessage(AutoBalanceFormatting::StringFormat("[AutoBalance] {}", msg).c_str());
     sAutoBalanceMgr.SendAckToPlayer(player, ok, "TUNE", msg);
+    sAutoBalanceMgr.SendStateToPlayer(player);
+    return true;
+}
+
+bool AutoBalanceCommandScript::HandleStats(ChatHandler* handler, std::string const& args)
+{
+    if (!handler)
+        return true;
+
+    Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
+    if (!player)
+    {
+        handler->SendSysMessage("This command must be used in-game.");
+        return true;
+    }
+
+    std::string rest = args;
+    std::string const sub = ToLowerCmd(NextWord(rest));
+
+    Map* map = player->GetMap();
+    AutoBalanceManager::MapInfoPtr mapInfo = sAutoBalanceMgr.GetMapInfo(map);
+    if (!map || !map->IsDungeon() || !mapInfo)
+    {
+        std::string const errMsg = "You must be inside an AutoBalance-scaled dungeon or raid.";
+        handler->SendSysMessage(errMsg.c_str());
+        sAutoBalanceMgr.SendAckToPlayer(player, false, "STATS", errMsg);
+        sAutoBalanceMgr.SendStateToPlayer(player);
+        return true;
+    }
+
+    if (sub.empty() || sub == "show")
+    {
+        AutoBalanceInstanceOverrides ovr;
+        uint8 presetId = 1;
+        {
+            std::lock_guard<std::recursive_mutex> guard(mapInfo->stateLock);
+            ovr = mapInfo->overrides;
+            presetId = mapInfo->activePresetId;
+        }
+        AutoBalancePresetDefinition const p = sABPresets.GetPresetOrDefault(presetId);
+        auto Eff = [](float o, float d) { return (o >= 0.0f) ? o : d; };
+        handler->SendSysMessage(AutoBalanceFormatting::StringFormat(
+            "[AutoBalance] Live Stats (Preset: {}) - Mob HP:{:.2f} Dmg:{:.2f} Mana:{:.2f} Armor:{:.2f} CC:{:.2f} Atk:{:.2f} Scale:{:.2f}",
+            p.name,
+            Eff(ovr.mobHealthOverride, p.mobHealth),
+            Eff(ovr.mobDamageOverride, p.mobDamage),
+            Eff(ovr.mobManaOverride, p.mobMana),
+            Eff(ovr.mobArmorOverride, p.mobArmor),
+            Eff(ovr.mobCCDurationOverride, p.mobCCDuration),
+            Eff(ovr.mobAttackSpeedOverride, p.mobAttackSpeed),
+            Eff(ovr.mobScaleOverride, p.mobScale)).c_str());
+        handler->SendSysMessage(AutoBalanceFormatting::StringFormat(
+            "[AutoBalance] Boss HP:{:.2f} Dmg:{:.2f} Mana:{:.2f} Armor:{:.2f} CC:{:.2f} Atk:{:.2f} Scale:{:.2f} | Respawn:{:.2f}",
+            Eff(ovr.bossHealthOverride, p.bossHealth),
+            Eff(ovr.bossDamageOverride, p.bossDamage),
+            Eff(ovr.bossManaOverride, p.bossMana),
+            Eff(ovr.bossArmorOverride, p.bossArmor),
+            Eff(ovr.bossCCDurationOverride, p.bossCCDuration),
+            Eff(ovr.bossAttackSpeedOverride, p.bossAttackSpeed),
+            Eff(ovr.bossScaleOverride, p.bossScale),
+            Eff(ovr.respawnOverride, p.respawnMultiplier)).c_str());
+        sAutoBalanceMgr.SendStateToPlayer(player);
+        return true;
+    }
+
+    if (sub == "reset")
+    {
+        std::string const guardTok = NextWord(rest);
+        bool hasGuard = false;
+        uint32 expMapId = 0, expInstId = 0;
+        if (!guardTok.empty())
+        {
+            if (!ParseInstanceGuardToken(guardTok, expMapId, expInstId))
+            {
+                std::string const errMsg = "Malformed instance guard in .ab stats reset.";
+                handler->SendSysMessage(errMsg.c_str());
+                sAutoBalanceMgr.SendAckToPlayer(player, false, "STATS", errMsg);
+                sAutoBalanceMgr.SendStateToPlayer(player);
+                return true;
+            }
+            hasGuard = true;
+        }
+
+        std::string msg;
+        bool const ok = sAutoBalanceMgr.RequestResetStats(player, hasGuard, expMapId, expInstId, msg);
+        handler->SendSysMessage(AutoBalanceFormatting::StringFormat("[AutoBalance] {}", msg).c_str());
+        sAutoBalanceMgr.SendAckToPlayer(player, ok, "STATS", msg);
+        sAutoBalanceMgr.SendStateToPlayer(player);
+        return true;
+    }
+
+    if (sub == "set")
+    {
+        std::string const mobTok = NextWord(rest);
+        std::string const bossTok = NextWord(rest);
+        std::string const respTok = NextWord(rest);
+        std::string const guardTok = NextWord(rest);
+
+        float mobVals[7] = {};
+        float bossVals[7] = {};
+        float respVal = -1.0f;
+        if (mobTok.empty() || bossTok.empty() || respTok.empty() ||
+            !ParseStatSeptuple(mobTok, mobVals) ||
+            !ParseStatSeptuple(bossTok, bossVals) ||
+            !ParseStrictFloat(respTok, respVal))
+        {
+            std::string const errMsg = "Malformed .ab stats set payload.";
+            handler->SendSysMessage(errMsg.c_str());
+            sAutoBalanceMgr.SendAckToPlayer(player, false, "STATS", errMsg);
+            sAutoBalanceMgr.SendStateToPlayer(player);
+            return true;
+        }
+
+        bool hasGuard = false;
+        uint32 expMapId = 0, expInstId = 0;
+        if (!guardTok.empty())
+        {
+            if (!ParseInstanceGuardToken(guardTok, expMapId, expInstId))
+            {
+                std::string const errMsg = "Malformed instance guard in .ab stats set.";
+                handler->SendSysMessage(errMsg.c_str());
+                sAutoBalanceMgr.SendAckToPlayer(player, false, "STATS", errMsg);
+                sAutoBalanceMgr.SendStateToPlayer(player);
+                return true;
+            }
+            hasGuard = true;
+        }
+
+        AutoBalanceInstanceOverrides ovr;
+        ovr.mobHealthOverride       = mobVals[0];
+        ovr.mobDamageOverride       = mobVals[1];
+        ovr.mobManaOverride         = mobVals[2];
+        ovr.mobArmorOverride        = mobVals[3];
+        ovr.mobCCDurationOverride   = mobVals[4];
+        ovr.mobAttackSpeedOverride  = mobVals[5];
+        ovr.mobScaleOverride        = mobVals[6];
+        ovr.bossHealthOverride      = bossVals[0];
+        ovr.bossDamageOverride      = bossVals[1];
+        ovr.bossManaOverride        = bossVals[2];
+        ovr.bossArmorOverride       = bossVals[3];
+        ovr.bossCCDurationOverride  = bossVals[4];
+        ovr.bossAttackSpeedOverride = bossVals[5];
+        ovr.bossScaleOverride       = bossVals[6];
+        ovr.respawnOverride         = respVal;
+
+        std::string msg;
+        bool const ok = sAutoBalanceMgr.RequestUpdateStats(player, ovr, hasGuard, expMapId, expInstId, msg);
+        handler->SendSysMessage(AutoBalanceFormatting::StringFormat("[AutoBalance] {}", msg).c_str());
+        sAutoBalanceMgr.SendAckToPlayer(player, ok, "STATS", msg);
+        sAutoBalanceMgr.SendStateToPlayer(player);
+        return true;
+    }
+
+    if (sub == "respawn")
+    {
+        std::string const valTok = NextWord(rest);
+        float val = -1.0f;
+        if (!ParseStrictFloat(valTok, val))
+        {
+            std::string const errMsg = "Usage: .ab stats respawn <multiplier|-1>";
+            handler->SendSysMessage(errMsg.c_str());
+            sAutoBalanceMgr.SendAckToPlayer(player, false, "STATS", errMsg);
+            sAutoBalanceMgr.SendStateToPlayer(player);
+            return true;
+        }
+
+        std::string msg;
+        bool ok;
+        {
+            std::lock_guard<std::recursive_mutex> guard(mapInfo->stateLock);
+            AutoBalanceInstanceOverrides ovr = mapInfo->overrides;
+            ovr.respawnOverride = val;
+            ok = sAutoBalanceMgr.RequestUpdateStats(player, ovr, true, map->GetId(), map->GetInstanceId(), msg);
+        }
+        handler->SendSysMessage(AutoBalanceFormatting::StringFormat("[AutoBalance] {}", msg).c_str());
+        sAutoBalanceMgr.SendAckToPlayer(player, ok, "STATS", msg);
+        sAutoBalanceMgr.SendStateToPlayer(player);
+        return true;
+    }
+
+    if (sub == "mob" || sub == "boss")
+    {
+        std::string const statTok = ToLowerCmd(NextWord(rest));
+        std::string const valTok = NextWord(rest);
+        float val = -1.0f;
+        if (statTok.empty() || !ParseStrictFloat(valTok, val))
+        {
+            std::string const errMsg = "Usage: .ab stats <mob|boss> <hp|dmg|mana|armor|cc|atk|scale> <multiplier|-1>";
+            handler->SendSysMessage(errMsg.c_str());
+            sAutoBalanceMgr.SendAckToPlayer(player, false, "STATS", errMsg);
+            sAutoBalanceMgr.SendStateToPlayer(player);
+            return true;
+        }
+
+
+        bool const isBoss = sub == "boss";
+        float AutoBalanceInstanceOverrides::* field = nullptr;
+        if (statTok == "hp" || statTok == "health")
+            field = isBoss ? &AutoBalanceInstanceOverrides::bossHealthOverride : &AutoBalanceInstanceOverrides::mobHealthOverride;
+        else if (statTok == "dmg" || statTok == "damage")
+            field = isBoss ? &AutoBalanceInstanceOverrides::bossDamageOverride : &AutoBalanceInstanceOverrides::mobDamageOverride;
+        else if (statTok == "mana")
+            field = isBoss ? &AutoBalanceInstanceOverrides::bossManaOverride : &AutoBalanceInstanceOverrides::mobManaOverride;
+        else if (statTok == "armor")
+            field = isBoss ? &AutoBalanceInstanceOverrides::bossArmorOverride : &AutoBalanceInstanceOverrides::mobArmorOverride;
+        else if (statTok == "cc" || statTok == "ccduration")
+            field = isBoss ? &AutoBalanceInstanceOverrides::bossCCDurationOverride : &AutoBalanceInstanceOverrides::mobCCDurationOverride;
+        else if (statTok == "atk" || statTok == "attackspeed" || statTok == "interval")
+            field = isBoss ? &AutoBalanceInstanceOverrides::bossAttackSpeedOverride : &AutoBalanceInstanceOverrides::mobAttackSpeedOverride;
+        else if (statTok == "scale" || statTok == "size")
+            field = isBoss ? &AutoBalanceInstanceOverrides::bossScaleOverride : &AutoBalanceInstanceOverrides::mobScaleOverride;
+        else
+        {
+            std::string const errMsg = "Unknown stat. Use: hp, dmg, mana, armor, cc, atk, scale.";
+            handler->SendSysMessage(errMsg.c_str());
+            sAutoBalanceMgr.SendAckToPlayer(player, false, "STATS", errMsg);
+            sAutoBalanceMgr.SendStateToPlayer(player);
+            return true;
+        }
+
+        std::string msg;
+        bool ok;
+        {
+            std::lock_guard<std::recursive_mutex> guard(mapInfo->stateLock);
+            AutoBalanceInstanceOverrides ovr = mapInfo->overrides;
+            ovr.*field = val;
+            ok = sAutoBalanceMgr.RequestUpdateStats(player, ovr, true, map->GetId(), map->GetInstanceId(), msg);
+        }
+        handler->SendSysMessage(AutoBalanceFormatting::StringFormat("[AutoBalance] {}", msg).c_str());
+        sAutoBalanceMgr.SendAckToPlayer(player, ok, "STATS", msg);
+        sAutoBalanceMgr.SendStateToPlayer(player);
+        return true;
+    }
+
+    std::string const errMsg = "Usage: .ab stats [show | reset | <mob|boss> <hp|dmg|mana|armor|cc|atk|scale> <val> | respawn <val>]";
+    handler->SendSysMessage(errMsg.c_str());
+    sAutoBalanceMgr.SendAckToPlayer(player, false, "STATS", errMsg);
     sAutoBalanceMgr.SendStateToPlayer(player);
     return true;
 }
