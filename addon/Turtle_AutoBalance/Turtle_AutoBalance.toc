@@ -1,0 +1,8 @@
+## Interface: 11200
+## Title: |cff44ccffTurtle|r AutoBalance
+## Notes: Dungeon & Raid Difficulty Presets, Live Tuning & Scaling HUD for mod-twow-autobalance
+## Author: Turtle WoW Module Ecosystem
+## Version: 1.0.2
+## SavedVariables: TurtleAutoBalanceDB
+Turtle_AutoBalance.lua
+Turtle_AutoBalance.xml

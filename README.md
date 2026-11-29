@@ -83,7 +83,7 @@ Copy `conf/mod-twow-autobalance.conf.dist` to `modules/mod-twow-autobalance.conf
 
 ## 5. `Turtle_AutoBalance` Addon (Client 1.12.1 / 1.18.1)
 
-The companion `Turtle_AutoBalance` addon is distributed separately and targets Turtle WoW clients using interface version 11200.
+The companion addon is included under [`addon/Turtle_AutoBalance`](addon/Turtle_AutoBalance) and targets Turtle WoW clients using interface version 11200.
 
 ### Addon Installation
 1. Copy the companion `Turtle_AutoBalance` folder into your WoW client's `Interface/AddOns/` directory so the path is:

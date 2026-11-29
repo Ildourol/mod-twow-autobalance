@@ -1,0 +1,961 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.blizzard.com/wow/ui/ ..\FrameXML\UI.xsd">
+
+    <!-- Clickable Difficulty Tier Label Template -->
+    <Button name="TurtleAutoBalanceTierBtnTemplate" virtual="true" hidden="true">
+        <Size><AbsDimension x="108" y="18"/></Size>
+        <ButtonText name="$parentText">
+            <Anchors>
+                <Anchor point="CENTER"/>
+            </Anchors>
+        </ButtonText>
+        <NormalFont inherits="GameFontNormalSmall"/>
+        <HighlightFont inherits="GameFontHighlightSmall"/>
+        <Scripts>
+            <OnClick>
+                TurtleAutoBalance_SelectTier(this:GetID())
+            </OnClick>
+            <OnEnter>
+                TurtleAutoBalance_OnTierEnter(this)
+            </OnEnter>
+            <OnLeave>
+                TurtleAutoBalance_OnPresetLeave()
+            </OnLeave>
+        </Scripts>
+    </Button>
+
+    <!-- Main Preset Slider & Live Control Window -->
+    <Frame name="TurtleAutoBalanceFrame" toplevel="true" movable="true" enableMouse="true" hidden="true" parent="UIParent">
+        <Size><AbsDimension x="560" y="444"/></Size>
+        <Anchors>
+            <Anchor point="CENTER"><Offset><AbsDimension x="0" y="20"/></Offset></Anchor>
+        </Anchors>
+        <Backdrop bgFile="Interface\DialogFrame\UI-DialogBox-Background" edgeFile="Interface\DialogFrame\UI-DialogBox-Border" tile="true">
+            <EdgeSize><AbsValue val="32"/></EdgeSize>
+            <TileSize><AbsValue val="32"/></TileSize>
+            <BackgroundInsets><AbsInset left="11" right="12" top="12" bottom="11"/></BackgroundInsets>
+        </Backdrop>
+
+        <Layers>
+            <Layer level="ARTWORK">
+                <Texture name="TurtleAutoBalanceHeaderTex" file="Interface\DialogFrame\UI-DialogBox-Header">
+                    <Size><AbsDimension x="280" y="64"/></Size>
+                    <Anchors>
+                        <Anchor point="TOP"><Offset><AbsDimension x="0" y="12"/></Offset></Anchor>
+                    </Anchors>
+                </Texture>
+                <FontString name="TurtleAutoBalanceTitleText" inherits="GameFontNormal" text="Turtle AutoBalance">
+                    <Anchors>
+                        <Anchor point="TOP" relativeTo="TurtleAutoBalanceHeaderTex">
+                            <Offset><AbsDimension x="0" y="-14"/></Offset>
+                        </Anchor>
+                    </Anchors>
+                </FontString>
+                <FontString name="TurtleAutoBalanceSyncStatusText" inherits="GameFontHighlightSmall" justifyH="LEFT" text="Waiting for server sync...">
+                    <Size><AbsDimension x="180" y="16"/></Size>
+                    <Anchors>
+                        <Anchor point="TOPLEFT"><Offset><AbsDimension x="20" y="-16"/></Offset></Anchor>
+                    </Anchors>
+                </FontString>
+                <FontString name="TurtleAutoBalanceSliderHeader" inherits="GameFontNormalSmall" justifyH="LEFT" text="Select Difficulty Preset:">
+                    <Anchors>
+                        <Anchor point="TOPLEFT"><Offset><AbsDimension x="20" y="-113"/></Offset></Anchor>
+                    </Anchors>
+                </FontString>
+                <FontString name="TurtleAutoBalanceSliderHint" inherits="GameFontDisableSmall" justifyH="RIGHT" text="Drag slider or click tier name">
+                    <Anchors>
+                        <Anchor point="TOPRIGHT"><Offset><AbsDimension x="-20" y="-113"/></Offset></Anchor>
+                    </Anchors>
+                </FontString>
+                <FontString name="TurtleAutoBalancePrefSummaryText" inherits="GameFontNormalSmall" justifyH="LEFT" text="Preferred Default: Adventurer">
+                    <Size><AbsDimension x="240" y="18"/></Size>
+                    <Anchors>
+                        <Anchor point="TOPLEFT"><Offset><AbsDimension x="22" y="-376"/></Offset></Anchor>
+                    </Anchors>
+                </FontString>
+            </Layer>
+        </Layers>
+
+        <Frames>
+            <!-- Close & Sync Buttons -->
+            <Button name="TurtleAutoBalanceCloseBtn" inherits="UIPanelCloseButton">
+                <Anchors>
+                    <Anchor point="TOPRIGHT"><Offset><AbsDimension x="-5" y="-5"/></Offset></Anchor>
+                </Anchors>
+                <Scripts>
+                    <OnClick>
+                        TurtleAutoBalance_Hide()
+                    </OnClick>
+                    <OnEnter>
+                        TurtleAutoBalance_ShowControlTip(this, "close")
+                    </OnEnter>
+                    <OnLeave>
+                        TurtleAutoBalance_OnPresetLeave()
+                    </OnLeave>
+                </Scripts>
+            </Button>
+
+            <Button name="TurtleAutoBalanceSyncBtn" inherits="UIPanelButtonTemplate" text="Sync">
+                <Size><AbsDimension x="56" y="20"/></Size>
+                <Anchors>
+                    <Anchor point="TOPRIGHT"><Offset><AbsDimension x="-38" y="-13"/></Offset></Anchor>
+                </Anchors>
+                <Scripts>
+                    <OnClick>
+                        TurtleAutoBalance_OnSyncClick()
+                    </OnClick>
+                    <OnEnter>
+                        TurtleAutoBalance_ShowControlTip(this, "sync")
+                    </OnEnter>
+                    <OnLeave>
+                        TurtleAutoBalance_OnPresetLeave()
+                    </OnLeave>
+                </Scripts>
+            </Button>
+
+            <!-- Instance & Active Status Card -->
+            <Frame name="TurtleAutoBalanceStatusCard" enableMouse="true">
+                <Size><AbsDimension x="524" y="68"/></Size>
+                <Anchors>
+                    <Anchor point="TOPLEFT"><Offset><AbsDimension x="18" y="-38"/></Offset></Anchor>
+                </Anchors>
+                <Backdrop bgFile="Interface\Tooltips\UI-Tooltip-Background" edgeFile="Interface\Tooltips\UI-Tooltip-Border" tile="true">
+                    <EdgeSize><AbsValue val="10"/></EdgeSize>
+                    <TileSize><AbsValue val="10"/></TileSize>
+                    <BackgroundInsets><AbsInset left="2" right="2" top="2" bottom="2"/></BackgroundInsets>
+                </Backdrop>
+                <Layers>
+                    <Layer level="ARTWORK">
+                        <FontString name="TurtleAutoBalanceZoneText" inherits="GameFontNormal" justifyH="LEFT" text="Outside Dungeon">
+                            <Size><AbsDimension x="340" y="16"/></Size>
+                            <Anchors>
+                                <Anchor point="TOPLEFT"><Offset><AbsDimension x="10" y="-8"/></Offset></Anchor>
+                            </Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalanceActiveBadgeText" inherits="GameFontNormal" justifyH="RIGHT" text="Active: Adventurer">
+                            <Size><AbsDimension x="165" y="16"/></Size>
+                            <Anchors>
+                                <Anchor point="TOPRIGHT"><Offset><AbsDimension x="-10" y="-8"/></Offset></Anchor>
+                            </Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalancePlayersText" inherits="GameFontHighlightSmall" justifyH="LEFT" text="Players: 0/5 (Eff: 0.0)">
+                            <Size><AbsDimension x="355" y="14"/></Size>
+                            <Anchors>
+                                <Anchor point="TOPLEFT"><Offset><AbsDimension x="10" y="-27"/></Offset></Anchor>
+                            </Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalanceLockText" inherits="GameFontHighlightSmall" justifyH="RIGHT" text="Standby">
+                            <Size><AbsDimension x="150" y="14"/></Size>
+                            <Anchors>
+                                <Anchor point="TOPRIGHT"><Offset><AbsDimension x="-10" y="-27"/></Offset></Anchor>
+                            </Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalanceModifiersText" inherits="GameFontDisableSmall" justifyH="LEFT" text="">
+                            <Size><AbsDimension x="504" y="14"/></Size>
+                            <Anchors>
+                                <Anchor point="TOPLEFT"><Offset><AbsDimension x="10" y="-46"/></Offset></Anchor>
+                            </Anchors>
+                        </FontString>
+                    </Layer>
+                </Layers>
+                <Scripts>
+                    <OnLoad>
+                        this:SetBackdropColor(0.05, 0.06, 0.09, 0.90)
+                        this:SetBackdropBorderColor(0.45, 0.45, 0.52, 0.90)
+                    </OnLoad>
+                    <OnEnter>
+                        TurtleAutoBalance_ShowControlTip(this, "status_card")
+                    </OnEnter>
+                    <OnLeave>
+                        TurtleAutoBalance_OnPresetLeave()
+                    </OnLeave>
+                </Scripts>
+            </Frame>
+
+            <!-- Stepped Difficulty Preset Slider & Flanking Step Buttons -->
+            <Button name="TurtleAutoBalanceSliderPrevBtn" inherits="UIPanelButtonTemplate" text="&lt;">
+                <Size><AbsDimension x="22" y="20"/></Size>
+                <Anchors>
+                    <Anchor point="TOPLEFT"><Offset><AbsDimension x="18" y="-134"/></Offset></Anchor>
+                </Anchors>
+                <Scripts>
+                    <OnClick>TurtleAutoBalance_StepPresetSlider(-1)</OnClick>
+                    <OnEnter>TurtleAutoBalance_ShowControlTip(this, "preset_prev")</OnEnter>
+                    <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                </Scripts>
+            </Button>
+
+            <Slider name="TurtleAutoBalancePresetSlider" inherits="OptionsSliderTemplate">
+                <Size><AbsDimension x="472" y="16"/></Size>
+                <Anchors>
+                    <Anchor point="TOPLEFT"><Offset><AbsDimension x="44" y="-136"/></Offset></Anchor>
+                </Anchors>
+                <Scripts>
+                    <OnLoad>
+                        getglobal(this:GetName() .. "Text"):SetText("")
+                        getglobal(this:GetName() .. "Low"):SetText("")
+                        getglobal(this:GetName() .. "High"):SetText("")
+                        this:SetMinMaxValues(1, 4)
+                        this:SetValueStep(1)
+                    </OnLoad>
+                    <OnValueChanged>
+                        TurtleAutoBalance_OnPresetSliderChanged(this)
+                    </OnValueChanged>
+                    <OnEnter>
+                        TurtleAutoBalance_ShowControlTip(this, "preset_slider")
+                    </OnEnter>
+                    <OnLeave>
+                        TurtleAutoBalance_OnPresetLeave()
+                    </OnLeave>
+                </Scripts>
+            </Slider>
+
+            <Button name="TurtleAutoBalanceSliderNextBtn" inherits="UIPanelButtonTemplate" text="&gt;">
+                <Size><AbsDimension x="22" y="20"/></Size>
+                <Anchors>
+                    <Anchor point="TOPRIGHT"><Offset><AbsDimension x="-18" y="-134"/></Offset></Anchor>
+                </Anchors>
+                <Scripts>
+                    <OnClick>TurtleAutoBalance_StepPresetSlider(1)</OnClick>
+                    <OnEnter>TurtleAutoBalance_ShowControlTip(this, "preset_next")</OnEnter>
+                    <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                </Scripts>
+            </Button>
+
+            <!-- Clickable Tier Labels 1..10 (dynamically positioned in Lua) -->
+            <Button name="TurtleAutoBalanceTierBtn1" inherits="TurtleAutoBalanceTierBtnTemplate" id="1"/>
+            <Button name="TurtleAutoBalanceTierBtn2" inherits="TurtleAutoBalanceTierBtnTemplate" id="2"/>
+            <Button name="TurtleAutoBalanceTierBtn3" inherits="TurtleAutoBalanceTierBtnTemplate" id="3"/>
+            <Button name="TurtleAutoBalanceTierBtn4" inherits="TurtleAutoBalanceTierBtnTemplate" id="4"/>
+            <Button name="TurtleAutoBalanceTierBtn5" inherits="TurtleAutoBalanceTierBtnTemplate" id="5"/>
+            <Button name="TurtleAutoBalanceTierBtn6" inherits="TurtleAutoBalanceTierBtnTemplate" id="6"/>
+            <Button name="TurtleAutoBalanceTierBtn7" inherits="TurtleAutoBalanceTierBtnTemplate" id="7"/>
+            <Button name="TurtleAutoBalanceTierBtn8" inherits="TurtleAutoBalanceTierBtnTemplate" id="8"/>
+            <Button name="TurtleAutoBalanceTierBtn9" inherits="TurtleAutoBalanceTierBtnTemplate" id="9"/>
+            <Button name="TurtleAutoBalanceTierBtn10" inherits="TurtleAutoBalanceTierBtnTemplate" id="10"/>
+
+            <!-- Selected Preset Info Card -->
+            <Frame name="TurtleAutoBalancePresetCard" enableMouse="true">
+                <Size><AbsDimension x="524" y="74"/></Size>
+                <Anchors>
+                    <Anchor point="TOPLEFT"><Offset><AbsDimension x="18" y="-182"/></Offset></Anchor>
+                </Anchors>
+                <Backdrop bgFile="Interface\Tooltips\UI-Tooltip-Background" edgeFile="Interface\Tooltips\UI-Tooltip-Border" tile="true">
+                    <EdgeSize><AbsValue val="12"/></EdgeSize>
+                    <TileSize><AbsValue val="12"/></TileSize>
+                    <BackgroundInsets><AbsInset left="3" right="3" top="3" bottom="3"/></BackgroundInsets>
+                </Backdrop>
+                <Layers>
+                    <Layer level="ARTWORK">
+                        <Texture name="TurtleAutoBalanceCardAccent">
+                            <Size><AbsDimension x="6" y="60"/></Size>
+                            <Anchors>
+                                <Anchor point="LEFT"><Offset><AbsDimension x="8" y="0"/></Offset></Anchor>
+                            </Anchors>
+                        </Texture>
+                        <FontString name="TurtleAutoBalanceCardTitle" inherits="GameFontNormal" justifyH="LEFT" text="Adventurer (#1)">
+                            <Size><AbsDimension x="160" y="16"/></Size>
+                            <Anchors>
+                                <Anchor point="TOPLEFT" relativeTo="TurtleAutoBalanceCardAccent" relativePoint="TOPRIGHT">
+                                    <Offset><AbsDimension x="10" y="0"/></Offset>
+                                </Anchor>
+                            </Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalanceCardTags" inherits="GameFontHighlightSmall" justifyH="LEFT" text="">
+                            <Size><AbsDimension x="185" y="14"/></Size>
+                            <Anchors>
+                                <Anchor point="LEFT" relativeTo="TurtleAutoBalanceCardTitle" relativePoint="RIGHT">
+                                    <Offset><AbsDimension x="4" y="0"/></Offset>
+                                </Anchor>
+                            </Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalanceCardMobLine" inherits="GameFontHighlightSmall" justifyH="LEFT" text="">
+                            <Size><AbsDimension x="372" y="14"/></Size>
+                            <Anchors>
+                                <Anchor point="TOPLEFT" relativeTo="TurtleAutoBalanceCardAccent" relativePoint="TOPRIGHT">
+                                    <Offset><AbsDimension x="10" y="-18"/></Offset>
+                                </Anchor>
+                            </Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalanceCardBossLine" inherits="GameFontHighlightSmall" justifyH="LEFT" text="">
+                            <Size><AbsDimension x="372" y="14"/></Size>
+                            <Anchors>
+                                <Anchor point="TOPLEFT" relativeTo="TurtleAutoBalanceCardAccent" relativePoint="TOPRIGHT">
+                                    <Offset><AbsDimension x="10" y="-33"/></Offset>
+                                </Anchor>
+                            </Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalanceCardExtraLine" inherits="GameFontDisableSmall" justifyH="LEFT" text="">
+                            <Size><AbsDimension x="372" y="14"/></Size>
+                            <Anchors>
+                                <Anchor point="TOPLEFT" relativeTo="TurtleAutoBalanceCardAccent" relativePoint="TOPRIGHT">
+                                    <Offset><AbsDimension x="10" y="-48"/></Offset>
+                                </Anchor>
+                            </Anchors>
+                        </FontString>
+                    </Layer>
+                </Layers>
+                <Frames>
+                    <Button name="TurtleAutoBalanceApplyPresetBtn" inherits="UIPanelButtonTemplate" text="Apply Preset">
+                        <Size><AbsDimension x="116" y="24"/></Size>
+                        <Anchors>
+                            <Anchor point="TOPRIGHT"><Offset><AbsDimension x="-10" y="-10"/></Offset></Anchor>
+                        </Anchors>
+                        <Scripts>
+                            <OnClick>TurtleAutoBalance_OnApplySelectedPreset()</OnClick>
+                            <OnEnter>TurtleAutoBalance_ShowControlTip(this, "apply_preset")</OnEnter>
+                            <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                        </Scripts>
+                    </Button>
+                    <Button name="TurtleAutoBalanceSetDefaultBtn" inherits="UIPanelButtonTemplate" text="Set Default">
+                        <Size><AbsDimension x="116" y="22"/></Size>
+                        <Anchors>
+                            <Anchor point="TOPRIGHT"><Offset><AbsDimension x="-10" y="-40"/></Offset></Anchor>
+                        </Anchors>
+                        <Scripts>
+                            <OnClick>TurtleAutoBalance_OnSetSelectedDefault()</OnClick>
+                            <OnEnter>TurtleAutoBalance_ShowControlTip(this, "set_default")</OnEnter>
+                            <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                        </Scripts>
+                    </Button>
+                </Frames>
+                <Scripts>
+                    <OnLoad>
+                        this:SetBackdropColor(0.08, 0.09, 0.13, 0.88)
+                    </OnLoad>
+                    <OnEnter>
+                        TurtleAutoBalance_OnCardEnter(this)
+                    </OnEnter>
+                    <OnLeave>
+                        TurtleAutoBalance_OnPresetLeave()
+                    </OnLeave>
+                </Scripts>
+            </Frame>
+
+            <!-- Creature Level Shift (-3 to +3) Panel -->
+            <Frame name="TurtleAutoBalanceLevelPanel" enableMouse="true">
+                <Size><AbsDimension x="524" y="72"/></Size>
+                <Anchors>
+                    <Anchor point="TOPLEFT"><Offset><AbsDimension x="18" y="-264"/></Offset></Anchor>
+                </Anchors>
+                <Backdrop bgFile="Interface\Tooltips\UI-Tooltip-Background" edgeFile="Interface\Tooltips\UI-Tooltip-Border" tile="true">
+                    <EdgeSize><AbsValue val="10"/></EdgeSize>
+                    <TileSize><AbsValue val="10"/></TileSize>
+                    <BackgroundInsets><AbsInset left="2" right="2" top="2" bottom="2"/></BackgroundInsets>
+                </Backdrop>
+                <Layers>
+                    <Layer level="ARTWORK">
+                        <FontString name="TurtleAutoBalanceLevelShiftLabel" inherits="GameFontNormalSmall" justifyH="LEFT" text="Creature Level Shift (-3 to +3):">
+                            <Anchors>
+                                <Anchor point="TOPLEFT"><Offset><AbsDimension x="10" y="-9"/></Offset></Anchor>
+                            </Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalanceLevelShiftValueText" inherits="GameFontHighlightSmall" justifyH="LEFT" text="Preset Rule">
+                            <Size><AbsDimension x="115" y="14"/></Size>
+                            <Anchors>
+                                <Anchor point="TOPLEFT"><Offset><AbsDimension x="200" y="-9"/></Offset></Anchor>
+                            </Anchors>
+                        </FontString>
+
+                        <!-- Tick labels under the -3..+3 slider (452px wide starting at x=36, 12px inset) -->
+                        <FontString name="TurtleAutoBalanceLvlTick1" inherits="GameFontDisableSmall" justifyH="CENTER" text="-3">
+                            <Size><AbsDimension x="28" y="12"/></Size>
+                            <Anchors><Anchor point="TOP" relativePoint="TOPLEFT"><Offset><AbsDimension x="48" y="-52"/></Offset></Anchor></Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalanceLvlTick2" inherits="GameFontDisableSmall" justifyH="CENTER" text="-2">
+                            <Size><AbsDimension x="28" y="12"/></Size>
+                            <Anchors><Anchor point="TOP" relativePoint="TOPLEFT"><Offset><AbsDimension x="119" y="-52"/></Offset></Anchor></Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalanceLvlTick3" inherits="GameFontDisableSmall" justifyH="CENTER" text="-1">
+                            <Size><AbsDimension x="28" y="12"/></Size>
+                            <Anchors><Anchor point="TOP" relativePoint="TOPLEFT"><Offset><AbsDimension x="191" y="-52"/></Offset></Anchor></Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalanceLvlTick4" inherits="GameFontDisableSmall" justifyH="CENTER" text="0">
+                            <Size><AbsDimension x="28" y="12"/></Size>
+                            <Anchors><Anchor point="TOP" relativePoint="TOPLEFT"><Offset><AbsDimension x="262" y="-52"/></Offset></Anchor></Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalanceLvlTick5" inherits="GameFontDisableSmall" justifyH="CENTER" text="+1">
+                            <Size><AbsDimension x="28" y="12"/></Size>
+                            <Anchors><Anchor point="TOP" relativePoint="TOPLEFT"><Offset><AbsDimension x="333" y="-52"/></Offset></Anchor></Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalanceLvlTick6" inherits="GameFontDisableSmall" justifyH="CENTER" text="+2">
+                            <Size><AbsDimension x="28" y="12"/></Size>
+                            <Anchors><Anchor point="TOP" relativePoint="TOPLEFT"><Offset><AbsDimension x="405" y="-52"/></Offset></Anchor></Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalanceLvlTick7" inherits="GameFontDisableSmall" justifyH="CENTER" text="+3">
+                            <Size><AbsDimension x="28" y="12"/></Size>
+                            <Anchors><Anchor point="TOP" relativePoint="TOPLEFT"><Offset><AbsDimension x="476" y="-52"/></Offset></Anchor></Anchors>
+                        </FontString>
+                    </Layer>
+                </Layers>
+                <Frames>
+                    <CheckButton name="TurtleAutoBalanceUsePresetLevelCheck" inherits="UICheckButtonTemplate">
+                        <Size><AbsDimension x="20" y="20"/></Size>
+                        <Anchors>
+                            <Anchor point="TOPRIGHT"><Offset><AbsDimension x="-182" y="-6"/></Offset></Anchor>
+                        </Anchors>
+                        <Scripts>
+                            <OnLoad>
+                                local lbl = getglobal(this:GetName() .. "Text")
+                                if lbl then lbl:SetText("Use Preset") end
+                            </OnLoad>
+                            <OnClick>
+                                TurtleAutoBalance_OnUsePresetLevelCheck(this:GetChecked())
+                            </OnClick>
+                            <OnEnter>
+                                TurtleAutoBalance_ShowControlTip(this, "use_preset_level")
+                            </OnEnter>
+                            <OnLeave>
+                                TurtleAutoBalance_OnPresetLeave()
+                            </OnLeave>
+                        </Scripts>
+                    </CheckButton>
+
+                    <Button name="TurtleAutoBalanceApplyLevelBtn" inherits="UIPanelButtonTemplate" text="Apply Level">
+                        <Size><AbsDimension x="94" y="20"/></Size>
+                        <Anchors>
+                            <Anchor point="TOPRIGHT"><Offset><AbsDimension x="-8" y="-6"/></Offset></Anchor>
+                        </Anchors>
+                        <Scripts>
+                            <OnClick>TurtleAutoBalance_ApplyLevelShift()</OnClick>
+                            <OnEnter>TurtleAutoBalance_ShowLevelShiftTip(this)</OnEnter>
+                            <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                        </Scripts>
+                    </Button>
+
+                    <Button name="TurtleAutoBalanceLevelMinusBtn" inherits="UIPanelButtonTemplate" text="-">
+                        <Size><AbsDimension x="22" y="18"/></Size>
+                        <Anchors>
+                            <Anchor point="TOPLEFT"><Offset><AbsDimension x="8" y="-31"/></Offset></Anchor>
+                        </Anchors>
+                        <Scripts>
+                            <OnClick>TurtleAutoBalance_StepLevelShift(-1)</OnClick>
+                            <OnEnter>TurtleAutoBalance_ShowControlTip(this, "level_minus")</OnEnter>
+                            <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                        </Scripts>
+                    </Button>
+
+                    <Slider name="TurtleAutoBalanceLevelShiftSlider" inherits="OptionsSliderTemplate">
+                        <Size><AbsDimension x="452" y="16"/></Size>
+                        <Anchors>
+                            <Anchor point="TOPLEFT"><Offset><AbsDimension x="36" y="-33"/></Offset></Anchor>
+                        </Anchors>
+                        <Scripts>
+                            <OnLoad>
+                                getglobal(this:GetName() .. "Text"):SetText("")
+                                getglobal(this:GetName() .. "Low"):SetText("")
+                                getglobal(this:GetName() .. "High"):SetText("")
+                                this:SetMinMaxValues(-3, 3)
+                                this:SetValueStep(1)
+                            </OnLoad>
+                            <OnValueChanged>
+                                TurtleAutoBalance_OnLevelShiftSliderChanged(this)
+                            </OnValueChanged>
+                            <OnEnter>
+                                TurtleAutoBalance_ShowLevelShiftTip(this)
+                            </OnEnter>
+                            <OnLeave>
+                                TurtleAutoBalance_OnPresetLeave()
+                            </OnLeave>
+                        </Scripts>
+                    </Slider>
+
+                    <Button name="TurtleAutoBalanceLevelPlusBtn" inherits="UIPanelButtonTemplate" text="+">
+                        <Size><AbsDimension x="22" y="18"/></Size>
+                        <Anchors>
+                            <Anchor point="TOPRIGHT"><Offset><AbsDimension x="-8" y="-31"/></Offset></Anchor>
+                        </Anchors>
+                        <Scripts>
+                            <OnClick>TurtleAutoBalance_StepLevelShift(1)</OnClick>
+                            <OnEnter>TurtleAutoBalance_ShowControlTip(this, "level_plus")</OnEnter>
+                            <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                        </Scripts>
+                    </Button>
+                </Frames>
+                <Scripts>
+                    <OnLoad>
+                        this:SetBackdropColor(0.06, 0.07, 0.10, 0.88)
+                        this:SetBackdropBorderColor(0.40, 0.42, 0.50, 0.85)
+                    </OnLoad>
+                    <OnEnter>
+                        TurtleAutoBalance_ShowLevelShiftTip(this)
+                    </OnEnter>
+                    <OnLeave>
+                        TurtleAutoBalance_OnPresetLeave()
+                    </OnLeave>
+                </Scripts>
+            </Frame>
+
+            <!-- Bottom Quick Toggles -->
+            <CheckButton name="TurtleAutoBalanceAutoPopupCheck" inherits="UICheckButtonTemplate">
+                <Size><AbsDimension x="24" y="24"/></Size>
+                <Anchors>
+                    <Anchor point="TOPLEFT"><Offset><AbsDimension x="18" y="-342"/></Offset></Anchor>
+                </Anchors>
+                <Scripts>
+                    <OnLoad>
+                        local lbl = getglobal(this:GetName() .. "Text")
+                        if lbl then lbl:SetText("Auto-open on entry") end
+                    </OnLoad>
+                    <OnClick>
+                        TurtleAutoBalance_OnCheckAutoPopup(this:GetChecked())
+                    </OnClick>
+                    <OnEnter>
+                        TurtleAutoBalance_ShowControlTip(this, "auto_open")
+                    </OnEnter>
+                    <OnLeave>
+                        TurtleAutoBalance_OnPresetLeave()
+                    </OnLeave>
+                </Scripts>
+            </CheckButton>
+
+            <CheckButton name="TurtleAutoBalanceAutoApplyCheck" inherits="UICheckButtonTemplate">
+                <Size><AbsDimension x="24" y="24"/></Size>
+                <Anchors>
+                    <Anchor point="TOPLEFT"><Offset><AbsDimension x="176" y="-342"/></Offset></Anchor>
+                </Anchors>
+                <Scripts>
+                    <OnLoad>
+                        local lbl = getglobal(this:GetName() .. "Text")
+                        if lbl then lbl:SetText("Auto-apply preferred") end
+                    </OnLoad>
+                    <OnClick>
+                        TurtleAutoBalance_OnCheckAutoApply(this:GetChecked())
+                    </OnClick>
+                    <OnEnter>
+                        TurtleAutoBalance_ShowControlTip(this, "auto_apply")
+                    </OnEnter>
+                    <OnLeave>
+                        TurtleAutoBalance_OnPresetLeave()
+                    </OnLeave>
+                </Scripts>
+            </CheckButton>
+
+            <CheckButton name="TurtleAutoBalanceShowHudCheck" inherits="UICheckButtonTemplate">
+                <Size><AbsDimension x="24" y="24"/></Size>
+                <Anchors>
+                    <Anchor point="TOPLEFT"><Offset><AbsDimension x="352" y="-342"/></Offset></Anchor>
+                </Anchors>
+                <Scripts>
+                    <OnLoad>
+                        local lbl = getglobal(this:GetName() .. "Text")
+                        if lbl then lbl:SetText("Show compact HUD") end
+                    </OnLoad>
+                    <OnClick>
+                        TurtleAutoBalance_OnCheckShowHud(this:GetChecked())
+                    </OnClick>
+                    <OnEnter>
+                        TurtleAutoBalance_ShowControlTip(this, "show_hud")
+                    </OnEnter>
+                    <OnLeave>
+                        TurtleAutoBalance_OnPresetLeave()
+                    </OnLeave>
+                </Scripts>
+            </CheckButton>
+
+            <!-- Quick Actions Row -->
+            <Button name="TurtleAutoBalanceApplyPrefBtn" inherits="UIPanelButtonTemplate" text="Apply Default">
+                <Size><AbsDimension x="112" y="22"/></Size>
+                <Anchors>
+                    <Anchor point="TOPLEFT"><Offset><AbsDimension x="275" y="-372"/></Offset></Anchor>
+                </Anchors>
+                <Scripts>
+                    <OnClick>
+                        TurtleAutoBalance_OnApplyPrefClick()
+                    </OnClick>
+                    <OnEnter>
+                        TurtleAutoBalance_ShowControlTip(this, "apply_default")
+                    </OnEnter>
+                    <OnLeave>
+                        TurtleAutoBalance_OnPresetLeave()
+                    </OnLeave>
+                </Scripts>
+            </Button>
+
+            <Button name="TurtleAutoBalanceToggleTuningBtn" inherits="UIPanelButtonTemplate" text="Live Tuning &gt;&gt;">
+                <Size><AbsDimension x="132" y="22"/></Size>
+                <Anchors>
+                    <Anchor point="TOPRIGHT"><Offset><AbsDimension x="-18" y="-372"/></Offset></Anchor>
+                </Anchors>
+                <Scripts>
+                    <OnClick>
+                        TurtleAutoBalance_ToggleTuning()
+                    </OnClick>
+                    <OnEnter>
+                        TurtleAutoBalance_ShowControlTip(this, "toggle_tuning")
+                    </OnEnter>
+                    <OnLeave>
+                        TurtleAutoBalance_OnPresetLeave()
+                    </OnLeave>
+                </Scripts>
+            </Button>
+
+            <!-- ACK Feedback Banner -->
+            <Frame name="TurtleAutoBalanceAckBanner" enableMouse="true">
+                <Size><AbsDimension x="524" y="28"/></Size>
+                <Anchors>
+                    <Anchor point="TOPLEFT"><Offset><AbsDimension x="18" y="-402"/></Offset></Anchor>
+                </Anchors>
+                <Backdrop bgFile="Interface\Tooltips\UI-Tooltip-Background" edgeFile="Interface\Tooltips\UI-Tooltip-Border" tile="true">
+                    <EdgeSize><AbsValue val="8"/></EdgeSize>
+                    <TileSize><AbsValue val="8"/></TileSize>
+                    <BackgroundInsets><AbsInset left="2" right="2" top="2" bottom="2"/></BackgroundInsets>
+                </Backdrop>
+                <Layers>
+                    <Layer level="ARTWORK">
+                        <FontString name="TurtleAutoBalanceAckText" inherits="GameFontHighlightSmall" justifyH="LEFT" text="Waiting for server sync...">
+                            <Size><AbsDimension x="504" y="18"/></Size>
+                            <Anchors>
+                                <Anchor point="LEFT"><Offset><AbsDimension x="10" y="0"/></Offset></Anchor>
+                            </Anchors>
+                        </FontString>
+                    </Layer>
+                </Layers>
+                <Scripts>
+                    <OnLoad>
+                        this:SetBackdropColor(0.10, 0.11, 0.15, 0.85)
+                    </OnLoad>
+                    <OnEnter>
+                        TurtleAutoBalance_ShowControlTip(this, "ack_banner")
+                    </OnEnter>
+                    <OnLeave>
+                        TurtleAutoBalance_OnPresetLeave()
+                    </OnLeave>
+                </Scripts>
+            </Frame>
+
+            <!-- Expandable Live Tuning & Floor/Ceiling Drawer -->
+            <Frame name="TurtleAutoBalanceTuningPanel" enableMouse="true" hidden="true">
+                <Size><AbsDimension x="524" y="192"/></Size>
+                <Anchors>
+                    <Anchor point="TOPLEFT"><Offset><AbsDimension x="18" y="-436"/></Offset></Anchor>
+                </Anchors>
+                <Backdrop bgFile="Interface\Tooltips\UI-Tooltip-Background" edgeFile="Interface\Tooltips\UI-Tooltip-Border" tile="true">
+                    <EdgeSize><AbsValue val="10"/></EdgeSize>
+                    <TileSize><AbsValue val="10"/></TileSize>
+                    <BackgroundInsets><AbsInset left="2" right="2" top="2" bottom="2"/></BackgroundInsets>
+                </Backdrop>
+                <Layers>
+                    <Layer level="ARTWORK">
+                        <FontString name="TurtleAutoBalanceTuningTitle" inherits="GameFontNormal" justifyH="LEFT" text="Live Tuning &amp; Floor/Ceiling Overrides">
+                            <Anchors>
+                                <Anchor point="TOPLEFT"><Offset><AbsDimension x="12" y="-10"/></Offset></Anchor>
+                            </Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalanceTuningStatusText" inherits="GameFontHighlightSmall" justifyH="RIGHT" text="Custom Overrides Enabled">
+                            <Anchors>
+                                <Anchor point="TOPRIGHT"><Offset><AbsDimension x="-12" y="-11"/></Offset></Anchor>
+                            </Anchors>
+                        </FontString>
+
+                        <!-- Row 1 Labels -->
+                        <FontString name="TurtleAutoBalanceMobLvlLabel" inherits="GameFontHighlightSmall" justifyH="LEFT" text="Mob Level:">
+                            <Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="12" y="-36"/></Offset></Anchor></Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalanceBossLvlLabel" inherits="GameFontHighlightSmall" justifyH="LEFT" text="Boss Level:">
+                            <Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="268" y="-36"/></Offset></Anchor></Anchors>
+                        </FontString>
+
+                        <!-- Row 2 Labels -->
+                        <FontString name="TurtleAutoBalanceDropLabel" inherits="GameFontHighlightSmall" justifyH="LEFT" text="Drop Rate:">
+                            <Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="12" y="-68"/></Offset></Anchor></Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalanceRollsLabel" inherits="GameFontHighlightSmall" justifyH="LEFT" text="Extra Rolls:">
+                            <Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="176" y="-68"/></Offset></Anchor></Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalanceXpLabel" inherits="GameFontHighlightSmall" justifyH="LEFT" text="XP Mult:">
+                            <Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="348" y="-68"/></Offset></Anchor></Anchors>
+                        </FontString>
+
+                        <!-- Row 3 Labels -->
+                        <FontString name="TurtleAutoBalanceGoldLabel" inherits="GameFontHighlightSmall" justifyH="LEFT" text="Gold Mult:">
+                            <Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="12" y="-98"/></Offset></Anchor></Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalanceRepLabel" inherits="GameFontHighlightSmall" justifyH="LEFT" text="Rep Mult:">
+                            <Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="176" y="-98"/></Offset></Anchor></Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalanceTuneHintText" inherits="GameFontDisableSmall" justifyH="LEFT" text="(-1 = preset, Drop 1.35 = +35% chance)">
+                            <Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="326" y="-99"/></Offset></Anchor></Anchors>
+                        </FontString>
+
+                        <!-- Row 4 Labels (Dynamic Floor / Ceiling) -->
+                        <FontString name="TurtleAutoBalanceFloorLabel" inherits="GameFontHighlightSmall" justifyH="LEFT" text="Dyn Floor:">
+                            <Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="12" y="-128"/></Offset></Anchor></Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalanceCeilLabel" inherits="GameFontHighlightSmall" justifyH="LEFT" text="Dyn Ceiling:">
+                            <Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="176" y="-128"/></Offset></Anchor></Anchors>
+                        </FontString>
+                        <FontString name="TurtleAutoBalanceFloorCeilHintText" inherits="GameFontDisableSmall" justifyH="LEFT" text="(-1 = default, Floor 0..5, Ceil 0..3)">
+                            <Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="326" y="-129"/></Offset></Anchor></Anchors>
+                        </FontString>
+                    </Layer>
+                </Layers>
+                <Frames>
+                    <!-- Mob Level Mode & Value -->
+                    <Button name="TurtleAutoBalanceMobLvlModeBtn" inherits="UIPanelButtonTemplate" text="Preset">
+                        <Size><AbsDimension x="82" y="22"/></Size>
+                        <Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="82" y="-31"/></Offset></Anchor></Anchors>
+                        <Scripts>
+                            <OnClick>TurtleAutoBalance_CycleMobLevelMode()</OnClick>
+                            <OnEnter>TurtleAutoBalance_ShowLevelModeTip(this, false)</OnEnter>
+                            <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                        </Scripts>
+                    </Button>
+                    <EditBox name="TurtleAutoBalanceMobLvlValBox" autoFocus="false" inherits="InputBoxTemplate">
+                        <Size><AbsDimension x="44" y="20"/></Size>
+                        <Anchors><Anchor point="LEFT" relativeTo="TurtleAutoBalanceMobLvlModeBtn" relativePoint="RIGHT"><Offset><AbsDimension x="10" y="0"/></Offset></Anchor></Anchors>
+                        <Scripts>
+                            <OnEscapePressed>this:ClearFocus()</OnEscapePressed>
+                            <OnEnterPressed>TurtleAutoBalance_ApplyTune()</OnEnterPressed>
+                            <OnEnter>TurtleAutoBalance_ShowControlTip(this, "tune_mob_val")</OnEnter>
+                            <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                        </Scripts>
+                    </EditBox>
+
+                    <!-- Boss Level Mode & Value -->
+                    <Button name="TurtleAutoBalanceBossLvlModeBtn" inherits="UIPanelButtonTemplate" text="Preset">
+                        <Size><AbsDimension x="82" y="22"/></Size>
+                        <Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="342" y="-31"/></Offset></Anchor></Anchors>
+                        <Scripts>
+                            <OnClick>TurtleAutoBalance_CycleBossLevelMode()</OnClick>
+                            <OnEnter>TurtleAutoBalance_ShowLevelModeTip(this, true)</OnEnter>
+                            <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                        </Scripts>
+                    </Button>
+                    <EditBox name="TurtleAutoBalanceBossLvlValBox" autoFocus="false" inherits="InputBoxTemplate">
+                        <Size><AbsDimension x="44" y="20"/></Size>
+                        <Anchors><Anchor point="LEFT" relativeTo="TurtleAutoBalanceBossLvlModeBtn" relativePoint="RIGHT"><Offset><AbsDimension x="10" y="0"/></Offset></Anchor></Anchors>
+                        <Scripts>
+                            <OnEscapePressed>this:ClearFocus()</OnEscapePressed>
+                            <OnEnterPressed>TurtleAutoBalance_ApplyTune()</OnEnterPressed>
+                            <OnEnter>TurtleAutoBalance_ShowControlTip(this, "tune_boss_val")</OnEnter>
+                            <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                        </Scripts>
+                    </EditBox>
+
+                    <!-- Multiplier EditBoxes -->
+                    <EditBox name="TurtleAutoBalanceDropBox" autoFocus="false" inherits="InputBoxTemplate">
+                        <Size><AbsDimension x="50" y="20"/></Size>
+                        <Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="86" y="-63"/></Offset></Anchor></Anchors>
+                        <Scripts>
+                            <OnEscapePressed>this:ClearFocus()</OnEscapePressed>
+                            <OnEnterPressed>TurtleAutoBalance_ApplyTune()</OnEnterPressed>
+                            <OnEnter>TurtleAutoBalance_ShowControlTip(this, "tune_drop")</OnEnter>
+                            <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                        </Scripts>
+                    </EditBox>
+                    <EditBox name="TurtleAutoBalanceRollsBox" autoFocus="false" inherits="InputBoxTemplate">
+                        <Size><AbsDimension x="46" y="20"/></Size>
+                        <Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="256" y="-63"/></Offset></Anchor></Anchors>
+                        <Scripts>
+                            <OnEscapePressed>this:ClearFocus()</OnEscapePressed>
+                            <OnEnterPressed>TurtleAutoBalance_ApplyTune()</OnEnterPressed>
+                            <OnEnter>TurtleAutoBalance_ShowControlTip(this, "tune_rolls")</OnEnter>
+                            <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                        </Scripts>
+                    </EditBox>
+                    <EditBox name="TurtleAutoBalanceXpBox" autoFocus="false" inherits="InputBoxTemplate">
+                        <Size><AbsDimension x="50" y="20"/></Size>
+                        <Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="414" y="-63"/></Offset></Anchor></Anchors>
+                        <Scripts>
+                            <OnEscapePressed>this:ClearFocus()</OnEscapePressed>
+                            <OnEnterPressed>TurtleAutoBalance_ApplyTune()</OnEnterPressed>
+                            <OnEnter>TurtleAutoBalance_ShowControlTip(this, "tune_xp")</OnEnter>
+                            <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                        </Scripts>
+                    </EditBox>
+                    <EditBox name="TurtleAutoBalanceGoldBox" autoFocus="false" inherits="InputBoxTemplate">
+                        <Size><AbsDimension x="50" y="20"/></Size>
+                        <Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="86" y="-93"/></Offset></Anchor></Anchors>
+                        <Scripts>
+                            <OnEscapePressed>this:ClearFocus()</OnEscapePressed>
+                            <OnEnterPressed>TurtleAutoBalance_ApplyTune()</OnEnterPressed>
+                            <OnEnter>TurtleAutoBalance_ShowControlTip(this, "tune_gold")</OnEnter>
+                            <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                        </Scripts>
+                    </EditBox>
+                    <EditBox name="TurtleAutoBalanceRepBox" autoFocus="false" inherits="InputBoxTemplate">
+                        <Size><AbsDimension x="46" y="20"/></Size>
+                        <Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="256" y="-93"/></Offset></Anchor></Anchors>
+                        <Scripts>
+                            <OnEscapePressed>this:ClearFocus()</OnEscapePressed>
+                            <OnEnterPressed>TurtleAutoBalance_ApplyTune()</OnEnterPressed>
+                            <OnEnter>TurtleAutoBalance_ShowControlTip(this, "tune_rep")</OnEnter>
+                            <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                        </Scripts>
+                    </EditBox>
+
+                    <!-- Dynamic Floor & Ceiling EditBoxes -->
+                    <EditBox name="TurtleAutoBalanceFloorBox" autoFocus="false" inherits="InputBoxTemplate">
+                        <Size><AbsDimension x="50" y="20"/></Size>
+                        <Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="86" y="-123"/></Offset></Anchor></Anchors>
+                        <Scripts>
+                            <OnEscapePressed>this:ClearFocus()</OnEscapePressed>
+                            <OnEnterPressed>TurtleAutoBalance_ApplyTune()</OnEnterPressed>
+                            <OnEnter>TurtleAutoBalance_ShowControlTip(this, "tune_floor")</OnEnter>
+                            <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                        </Scripts>
+                    </EditBox>
+                    <EditBox name="TurtleAutoBalanceCeilBox" autoFocus="false" inherits="InputBoxTemplate">
+                        <Size><AbsDimension x="46" y="20"/></Size>
+                        <Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="256" y="-123"/></Offset></Anchor></Anchors>
+                        <Scripts>
+                            <OnEscapePressed>this:ClearFocus()</OnEscapePressed>
+                            <OnEnterPressed>TurtleAutoBalance_ApplyTune()</OnEnterPressed>
+                            <OnEnter>TurtleAutoBalance_ShowControlTip(this, "tune_ceil")</OnEnter>
+                            <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                        </Scripts>
+                    </EditBox>
+
+                    <!-- Action Buttons -->
+                    <Button name="TurtleAutoBalanceApplyTuneBtn" inherits="UIPanelButtonTemplate" text="Apply Overrides">
+                        <Size><AbsDimension x="130" y="24"/></Size>
+                        <Anchors><Anchor point="BOTTOMLEFT"><Offset><AbsDimension x="12" y="10"/></Offset></Anchor></Anchors>
+                        <Scripts>
+                            <OnClick>TurtleAutoBalance_ApplyTune()</OnClick>
+                            <OnEnter>TurtleAutoBalance_ShowControlTip(this, "tune_apply")</OnEnter>
+                            <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                        </Scripts>
+                    </Button>
+                    <Button name="TurtleAutoBalanceResetTuneBtn" inherits="UIPanelButtonTemplate" text="Reset to Preset">
+                        <Size><AbsDimension x="130" y="24"/></Size>
+                        <Anchors><Anchor point="LEFT" relativeTo="TurtleAutoBalanceApplyTuneBtn" relativePoint="RIGHT"><Offset><AbsDimension x="10" y="0"/></Offset></Anchor></Anchors>
+                        <Scripts>
+                            <OnClick>TurtleAutoBalance_ResetTune()</OnClick>
+                            <OnEnter>TurtleAutoBalance_ShowControlTip(this, "tune_reset")</OnEnter>
+                            <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                        </Scripts>
+                    </Button>
+                    <Button name="TurtleAutoBalanceClearTuneBtn" inherits="UIPanelButtonTemplate" text="Reset Fields">
+                        <Size><AbsDimension x="105" y="24"/></Size>
+                        <Anchors><Anchor point="BOTTOMRIGHT"><Offset><AbsDimension x="-12" y="10"/></Offset></Anchor></Anchors>
+                        <Scripts>
+                            <OnClick>TurtleAutoBalance_ClearTuneInputs()</OnClick>
+                            <OnEnter>TurtleAutoBalance_ShowControlTip(this, "tune_clear")</OnEnter>
+                            <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                        </Scripts>
+                    </Button>
+                </Frames>
+                <Scripts>
+                    <OnLoad>
+                        this:SetBackdropColor(0.05, 0.06, 0.09, 0.92)
+                        this:SetBackdropBorderColor(0.40, 0.45, 0.55, 0.90)
+                    </OnLoad>
+                    <OnEnter>
+                        TurtleAutoBalance_ShowControlTip(this, "tuning_panel")
+                    </OnEnter>
+                    <OnLeave>
+                        TurtleAutoBalance_OnPresetLeave()
+                    </OnLeave>
+                </Scripts>
+            </Frame>
+        </Frames>
+
+        <Scripts>
+            <OnLoad>
+                TurtleAutoBalance_OnLoad()
+            </OnLoad>
+            <OnShow>
+                TurtleAutoBalance_OnShow()
+            </OnShow>
+            <OnMouseDown>
+                if arg1 == "LeftButton" then
+                    this:StartMoving()
+                end
+            </OnMouseDown>
+            <OnMouseUp>
+                this:StopMovingOrSizing()
+            </OnMouseUp>
+        </Scripts>
+    </Frame>
+
+    <!-- Compact Movable HUD Pill -->
+    <Frame name="TurtleAutoBalanceHudFrame" toplevel="true" movable="true" enableMouse="true" hidden="true" parent="UIParent">
+        <Size><AbsDimension x="226" y="34"/></Size>
+        <Anchors>
+            <Anchor point="TOP"><Offset><AbsDimension x="0" y="-80"/></Offset></Anchor>
+        </Anchors>
+        <Backdrop bgFile="Interface\Tooltips\UI-Tooltip-Background" edgeFile="Interface\Tooltips\UI-Tooltip-Border" tile="true">
+            <EdgeSize><AbsValue val="10"/></EdgeSize>
+            <TileSize><AbsValue val="10"/></TileSize>
+            <BackgroundInsets><AbsInset left="2" right="2" top="2" bottom="2"/></BackgroundInsets>
+        </Backdrop>
+        <Layers>
+            <Layer level="ARTWORK">
+                <Texture name="TurtleAutoBalanceHudSwatch">
+                    <Size><AbsDimension x="6" y="20"/></Size>
+                    <Anchors>
+                        <Anchor point="LEFT"><Offset><AbsDimension x="8" y="0"/></Offset></Anchor>
+                    </Anchors>
+                </Texture>
+                <FontString name="TurtleAutoBalanceHudText" inherits="GameFontNormalSmall" justifyH="LEFT" text="AutoBalance">
+                    <Size><AbsDimension x="158" y="18"/></Size>
+                    <Anchors>
+                        <Anchor point="LEFT" relativeTo="TurtleAutoBalanceHudSwatch" relativePoint="RIGHT">
+                            <Offset><AbsDimension x="6" y="0"/></Offset>
+                        </Anchor>
+                    </Anchors>
+                </FontString>
+            </Layer>
+        </Layers>
+        <Frames>
+            <Button name="TurtleAutoBalanceHudPrevBtn" inherits="UIPanelButtonTemplate" text="-">
+                <Size><AbsDimension x="18" y="18"/></Size>
+                <Anchors>
+                    <Anchor point="RIGHT"><Offset><AbsDimension x="-27" y="0"/></Offset></Anchor>
+                </Anchors>
+                <Scripts>
+                    <OnClick>TurtleAutoBalance_HudCycle(-1)</OnClick>
+                    <OnEnter>TurtleAutoBalance_ShowControlTip(this, "hud_prev")</OnEnter>
+                    <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                </Scripts>
+            </Button>
+            <Button name="TurtleAutoBalanceHudNextBtn" inherits="UIPanelButtonTemplate" text="+">
+                <Size><AbsDimension x="18" y="18"/></Size>
+                <Anchors>
+                    <Anchor point="RIGHT"><Offset><AbsDimension x="-7" y="0"/></Offset></Anchor>
+                </Anchors>
+                <Scripts>
+                    <OnClick>TurtleAutoBalance_HudCycle(1)</OnClick>
+                    <OnEnter>TurtleAutoBalance_ShowControlTip(this, "hud_next")</OnEnter>
+                    <OnLeave>TurtleAutoBalance_OnPresetLeave()</OnLeave>
+                </Scripts>
+            </Button>
+        </Frames>
+        <Scripts>
+            <OnLoad>
+                TurtleAutoBalance_OnHudLoad()
+            </OnLoad>
+            <OnMouseDown>
+                if arg1 == "LeftButton" then
+                    local cx, cy = GetCursorPosition()
+                    this.dragStartX = cx
+                    this.dragStartY = cy
+                    this:StartMoving()
+                end
+            </OnMouseDown>
+            <OnMouseUp>
+                if arg1 == "LeftButton" then
+                    this:StopMovingOrSizing()
+                    TurtleAutoBalance_SaveHudPosition()
+                    local cx, cy = GetCursorPosition()
+                    if this.dragStartX and this.dragStartY then
+                        local dx = math.abs(cx - this.dragStartX)
+                        local dy = math.abs(cy - this.dragStartY)
+                        if dx &lt; 4 and dy &lt; 4 then
+                            TurtleAutoBalance_Toggle()
+                        end
+                    end
+                elseif arg1 == "RightButton" then
+                    TurtleAutoBalance_Toggle()
+                end
+            </OnMouseUp>
+            <OnEnter>
+                TurtleAutoBalance_HudOnEnter(this)
+            </OnEnter>
+            <OnLeave>
+                TurtleAutoBalance_OnPresetLeave()
+            </OnLeave>
+        </Scripts>
+    </Frame>
+
+</Ui>
