@@ -337,14 +337,20 @@ AutoBalance.LevelScaling = 1
 #
 #    AutoBalance.LevelScaling.Method
 #        Description: Method used to scale creature levels.
-#                     "dynamic" - Relative level offset maintained vs highest player level
-#                     "fixed"   - Directly sets creature level to player level
-#        Default:     "dynamic"
+#                     "hybrid"  - Preserve creature offsets using the weighted group level
+#                                 plus 25% of the gap to the highest weighted player.
+#                                 Humans weigh 1. CountBots and BotWeight apply to bots.
+#                     "dynamic" - Preserve creature offsets around the highest player.
+#                     "fixed"   - Set scaled creatures to the highest player level.
+#        Template:    "hybrid". An omitted setting still falls back to "dynamic".
 
-AutoBalance.LevelScaling.Method = "dynamic"
+AutoBalance.LevelScaling.Method = "hybrid"
 
-# Creatures within these many levels above/below the highest-level player keep
-# their native level. Creatures outside the window are level-scaled.
+# When the dungeon's average native level is inside the skip window, creatures
+# keep their native levels. The bounds are measured from the player reference.
+# Addon slider 0 uses the configured windows. Each step moves both windows
+# up or down by one level. Custom live floor/ceiling overrides replace the
+# configured bounds and bypass the skip window.
 AutoBalance.LevelScaling.SkipHigherLevels = 3
 AutoBalance.LevelScaling.SkipLowerLevels = 5
 AutoBalance.LevelScaling.DynamicLevel.Ceiling.Dungeons = 1
@@ -432,3 +438,185 @@ AutoBalance.DebugLog = 0
 #                     1 - (Enabled)
 
 AutoBalance.CountGameMasters = 0
+
+###################################################################################################
+# DYNAMIC DIFFICULTY PRESETS & ADDON CONTROL (TW_AB)
+#
+#    AutoBalance.Presets.Enable
+#        Description: Enable dynamic difficulty presets (Traveler, Adventurer, Veteran, Heroic,
+#                     and custom presets 4..9), live level/rate/boost/floor-ceiling overrides,
+#                     and TW_AB addon sync.
+#                     When 0, all instances behave identically to Adventurer (1) with no boosts.
+#        Default:     1 - (Enabled)
+
+AutoBalance.Presets.Enable = 1
+
+#
+#    AutoBalance.Presets.Default
+#        Description: Default preset ID applied to newly created scaled instances when the entering
+#                     player has not selected a preferred preset.
+#                     Built-in IDs: 0=Traveler, 1=Adventurer, 2=Veteran, 3=Heroic.
+#                     Custom admin slots: 4..9 (loaded when AutoBalance.Preset.<id>.Name is set).
+#        Default:     1 - (Adventurer)
+
+AutoBalance.Presets.Default = 1
+
+#
+#    AutoBalance.Presets.AllowBoostToggles
+#        Description: Legacy setting (boost toggles were removed from the addon UI; presets apply
+#                     their configured XP, Gold, Rep, and Drop chance directly by default).
+#                     Built-in defaults:
+#                       0 Traveler  : 0.70x mobs, 0.75x bosses, 1.00x XP/Gold/Rep/Drop
+#                       1 Adventurer: 1.00x Normal Vanilla difficulty & rewards (default)
+#                       2 Veteran   : 1.50x/1.75x combat, 1.25x XP/Gold/Rep, +35% extra drop chance (0 extra boss rolls)
+#                       3 Heroic    : 2.25x/2.75x combat, 1.50x XP/Gold/Rep, +75% extra drop chance (0 extra boss rolls)
+#        Default:     0 - (Disabled)
+
+AutoBalance.Presets.AllowBoostToggles = 0
+
+#
+#    AutoBalance.Presets.Boost.DefaultGold
+#    AutoBalance.Presets.Boost.DefaultXP
+#    AutoBalance.Presets.Boost.DefaultDrop
+#        Description: Legacy compatibility flags (presets now always apply their default multipliers).
+#        Default:     1 - (Enabled)
+
+AutoBalance.Presets.Boost.DefaultGold = 1
+AutoBalance.Presets.Boost.DefaultXP = 1
+AutoBalance.Presets.Boost.DefaultDrop = 1
+
+#
+#    AutoBalance.Presets.PopupOnEnter
+#        Description: Automatically notify the TW_AB client addon (ENTER packet) to prompt non-headless
+#                     players when entering a scaled dungeon or raid.
+#        Default:     1 - (Enabled)
+
+AutoBalance.Presets.PopupOnEnter = 1
+
+#
+#    AutoBalance.Presets.AllowChangeInside
+#        Description: Allow players to change the active difficulty preset while inside an instance.
+#        Default:     1 - (Enabled)
+
+AutoBalance.Presets.AllowChangeInside = 1
+
+#
+#    AutoBalance.Presets.AllowInCombat
+#        Description: Allow changing presets or tuning overrides while combat is active in the instance.
+#                     Even if enabled, in-combat creatures defer stat changes until leaving combat.
+#        Default:     0 - (Disabled)
+
+AutoBalance.Presets.AllowInCombat = 0
+
+#
+#    AutoBalance.Presets.LockAfterBossKill
+#        Description: Lock preset and tuning changes once any boss in the instance has been killed.
+#        Default:     1 - (Enabled)
+
+AutoBalance.Presets.LockAfterBossKill = 1
+
+#
+#    AutoBalance.Presets.LeaderOnlyInGroup
+#        Description: Restrict instance preset/tuning changes to the party leader (or raid leader/
+#                     assistants in raid groups). Game Masters bypass this restriction.
+#        Default:     1 - (Enabled)
+
+AutoBalance.Presets.LeaderOnlyInGroup = 1
+
+#
+#    AutoBalance.Presets.AllowCustomOverrides
+#        Description: Allow live per-instance level and reward tuning (TUNE / .ab level / .ab rates).
+#        Default:     1 - (Enabled)
+
+AutoBalance.Presets.AllowCustomOverrides = 1
+
+#
+#    AutoBalance.Presets.CustomOverridesGMOnly
+#        Description: Restrict custom live tuning overrides (TUNE / .ab level / .ab rates) to GMs only.
+#        Default:     0 - (Disabled)
+
+AutoBalance.Presets.CustomOverridesGMOnly = 0
+
+#
+#    AutoBalance.Presets.MaxCreatureLevel
+#        Description: Maximum creature target level allowed when using preset or custom level modes
+#                     (offset, fixed, player, or -3..+3 live level shift / Floor-Ceiling overrides).
+#                     Recommended range: 60..75.
+#        Default:     65
+
+AutoBalance.Presets.MaxCreatureLevel = 65
+
+#
+#    AutoBalance.Presets.ScaleVisualSize
+#    AutoBalance.Presets.ScaleAttackSpeed
+#    AutoBalance.Presets.ScaleRespawn
+#    AutoBalance.Presets.ScaleReputation
+#    AutoBalance.Presets.ScaleLoot
+#        Description: Toggle individual preset gameplay modifiers (creature visual scale, attack speed,
+#                     respawn delay, reputation gain scaling, and drop rate / extra boss loot rolls).
+#        Default:     1 - (Enabled)
+
+AutoBalance.Presets.ScaleVisualSize = 1
+AutoBalance.Presets.ScaleAttackSpeed = 1
+AutoBalance.Presets.ScaleRespawn = 1
+AutoBalance.Presets.ScaleReputation = 1
+AutoBalance.Presets.ScaleLoot = 1
+
+#
+#    AutoBalance.Presets.NotifyOnChange
+#        Description: Broadcast a system message to all players in the instance when preset or tuning
+#                     settings are changed.
+#        Default:     1 - (Enabled)
+
+AutoBalance.Presets.NotifyOnChange = 1
+
+#
+#    AutoBalance.Presets.MaxDropRate
+#    AutoBalance.Presets.MaxExtraBossRolls
+#    AutoBalance.Presets.MaxRewardMultiplier
+#        Description: Safety upper bounds enforced on custom TUNE / .ab rates overrides.
+#        Default:     MaxDropRate = 5.0, MaxExtraBossRolls = 5, MaxRewardMultiplier = 10.0
+
+AutoBalance.Presets.MaxDropRate = 5.0
+AutoBalance.Presets.MaxExtraBossRolls = 5
+AutoBalance.Presets.MaxRewardMultiplier = 10.0
+
+#
+#    Custom Preset Slots (AutoBalance.Preset.<4..9>.*)
+#        Description: Optional custom presets (IDs 4..9) loaded whenever AutoBalance.Preset.<id>.Name
+#                     is non-empty. Built-in presets (0..3) can also be tuned via the same keys.
+#                     LevelMode values: inherit, offset, fixed, player.
+#                     Note: XP, Gold, DropRate, and ExtraBossRolls act as boost values when
+#                     corresponding boost checkmarks are enabled.
+#
+#    Example (uncomment to enable custom preset slot 4):
+#    AutoBalance.Preset.4.Name = "Mythic"
+#    AutoBalance.Preset.4.Key = "mythic"
+#    AutoBalance.Preset.4.Color = "ff8000"
+#    AutoBalance.Preset.4.Mob.Health = 3.50
+#    AutoBalance.Preset.4.Mob.Damage = 2.35
+#    AutoBalance.Preset.4.Mob.Mana = 2.00
+#    AutoBalance.Preset.4.Mob.Armor = 1.50
+#    AutoBalance.Preset.4.Mob.CCDuration = 1.30
+#    AutoBalance.Preset.4.Mob.AttackSpeed = 0.82
+#    AutoBalance.Preset.4.Mob.Scale = 1.12
+#    AutoBalance.Preset.4.Mob.LevelMode = "player"
+#    AutoBalance.Preset.4.Mob.LevelValue = 4
+#    AutoBalance.Preset.4.Boss.Health = 4.50
+#    AutoBalance.Preset.4.Boss.Damage = 2.75
+#    AutoBalance.Preset.4.Boss.Mana = 2.25
+#    AutoBalance.Preset.4.Boss.Armor = 1.60
+#    AutoBalance.Preset.4.Boss.CCDuration = 1.35
+#    AutoBalance.Preset.4.Boss.AttackSpeed = 0.78
+#    AutoBalance.Preset.4.Boss.Scale = 1.22
+#    AutoBalance.Preset.4.Boss.LevelMode = "player"
+#    AutoBalance.Preset.4.Boss.LevelValue = 5
+#    AutoBalance.Preset.4.XP = 2.25
+#    AutoBalance.Preset.4.Gold = 3.00
+#    AutoBalance.Preset.4.Rep = 2.00
+#    AutoBalance.Preset.4.DropRate = 2.25
+#    AutoBalance.Preset.4.ExtraBossRolls = 3
+#    AutoBalance.Preset.4.MinBonusQuality = 3
+#    AutoBalance.Preset.4.BonusTokenId = 0
+#    AutoBalance.Preset.4.BonusTokenCount = 3
+#    AutoBalance.Preset.4.Respawn = 1.00

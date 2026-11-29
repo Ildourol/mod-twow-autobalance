@@ -2,32 +2,107 @@
 
 ![mod-twow-autobalance](mod-twow-autobalance.jpg)
 
-Vanilla 1.12.1 port of the AzerothCore **mod-autobalance** module, adapted for **TortoiseWoW** and **Turtle WoW** (client 1.18.1.7272).
+Vanilla 1.12.1 port of **mod-autobalance** for **TortoiseWoW** and **Turtle WoW** (client 1.18.1.7272), extended with live **Difficulty Presets**, live `-3..+3` level shift & dynamic floor/ceiling overrides, and the companion **`Turtle_AutoBalance`** 1.12.1 addon.
 
 ---
 
 ## 1. Overview
 
-`mod-twow-autobalance` dynamically adjusts dungeon and raid encounter difficulty based on the number and levels of active players inside an instance. It allows small groups (or solo players with or without PlayerBots) to experience group content with smoothly scaled health, mana, armor, damage, and crowd-control mechanics while maintaining the intended encounter pacing.
+`mod-twow-autobalance` dynamically adjusts dungeon and raid encounters for solo players, small parties, and raids (with or without `TortoiseBots` PlayerBots). It scales creature levels, health, mana, armor, damage, crowd-control duration, attack speed, visual scale, respawn timing, and rewards while keeping `tortoise-wow` and `TortoiseBots` completely untouched.
 
 ### Key Highlights
-- **Non-Intrusive Integration**: Zero core modifications or source code patches required for `tortoise-wow` or `TortoiseBots`. All hooks use native virtual script hooks (`UnitScript`, `PlayerScript`, `AllMapScript`).
-- **Clean Installation & Zero Database Mitigation**: Pure in-memory operational model without database migrations, historical SQL tables, or schema repair.
-- **Boot Native Capacity Baseline**: Captures authentic map capacities once at boot before modifying entrance limits; cleanly releases overrides if disabled.
-- **Instance State Isolation**: 64-bit packed keys `(mapId << 32) | instanceId` paired with object GUIDs isolate creature state across all dungeon instances.
-- **Separate Summons Lifecycle**: Temporary summons are tracked independently to prevent skewing native level averages while fully participating in scaling and cleanup.
-- **Smooth Hyperbolic Tangent (tanh) Scaling**: Smooth sigmoid curves parameterized by inflection points, floor, ceiling, and boss modifiers (1:1 parity with upstream WotLK).
-- **Dynamic & Fixed Level Scaling**: Scales creature levels, health, mana, and damage relative to the highest player level in the party, supporting native boss curves through level 63.
-- **Native Armor Recalculation**: Explicitly invokes `creature->UpdateArmor()` upon applying or restoring base armor modifiers.
-- **Combat Safety & Deferred Work**: Protects active encounters with combat locking and safely defers pending rescale/restore operations until combat concludes.
-- **Selective Hook Subscriptions**: Registers only implemented hook selectors, ensuring zero overhead on unhandled core events.
-- **PlayerBots (`TortoiseBots`) Compatibility**: Configurable bot difficulty weighting (`AutoBalance.CountBots`, `AutoBalance.BotWeight`) and automatic suppression of chat sysmessages to headless bot sessions.
+- **Non-Intrusive & Zero-SQL**: Uses native `UnitScript`, `PlayerScript`, `AllMapScript`, `WorldScript`, `LootScript`, and `AllCommandScript` hooks with zero core patches and no SQL migrations.
+- **4 Built-In Difficulty Presets + Custom Slots**: Stepped **Preset Slider** switching between **Traveler**, **Adventurer** (Normal Vanilla default), **Veteran** (+35% extra drop chance), and **Heroic** (+75% extra drop chance), plus optional admin custom slots `4..9` via `AutoBalance.Preset.<4..9>.*`.
+- **Direct Vanilla-Aligned Rewards**: Presets apply their XP, Gold, Reputation, and fractional Extra Drop Chance multipliers directly without extra checkbox toggles (`Adventurer` = `1.00x` Normal Vanilla).
+- **Live `-3` to `+3` Level Shift & Dynamic Floor/Ceiling**: Real-time creature level shift slider (`-3..+3`) and `Floor` (`0..5`) / `Ceiling` (`0..3`) overrides compatible with `mod-twow-item-level-scaling` (`ItemScaling.Dynamic.Floor.*` / `Ceiling.*` and `-3..+3` variance).
+- **Dynamic Zero-Relog Switching**: Change presets, rates, or level controls mid-run without restarting the server or relogging; in-combat creatures defer stat mutations cleanly until combat exits.
+- **Companion `Turtle_AutoBalance` 1.12.1 Addon**: Strict Lua 5.0 UI (`.ab` requests with `TW_AB` replies, compatible with protocol v2 and v3) opened via `/abui`, `/autobalance`, `/ab`, or the minimap button, with hover tooltips across every option and Live Tuning control.
+- **PlayerBots (`TortoiseBots`) Compatible**: Headless bot weighting (`AutoBalance.CountBots`, `AutoBalance.BotWeight`) and automatic chat/packet suppression for bots.
 
 ---
 
-## 2. Installation
+## 2. Difficulty Presets & Level Controls
 
-From the TortoiseWoW source root, clone or copy the module directly into `modules/mod-twow-autobalance/`.
+### Built-In Presets (`0..3`)
+
+| ID | Key | Label | Color | Mob HP / Dmg | Boss HP / Dmg | Level Rule | Rewards & Drop Chance |
+|---|---|---|---|---|---|---|---|
+| `0` | `traveler` | **Traveler** | `#66ccff` | `0.70x` / `0.70x` | `0.75x` / `0.75x` | Offset `-2` / `-1` | `1.00x` Gold / EXP / Rep / Drop (`0` extra rolls) |
+| `1` | `adventurer` | **Adventurer** *(default)* | `#4cff00` | `1.00x` / `1.00x` | `1.00x` / `1.00x` | Inherit | `1.00x` Normal Vanilla difficulty & rewards (`0` extra rolls) |
+| `2` | `veteran` | **Veteran** | `#3399ff` | `1.50x` / `1.35x` | `1.75x` / `1.50x` | Offset `+1` / `+2` | `1.25x` XP / Gold / Rep, `+35%` chance for 1 extra drop (`1.35x`, `0` guaranteed extra rolls) |
+| `3` | `heroic` | **Heroic** | `#a335ee` | `2.25x` / `1.75x` | `2.75x` / `2.00x` | Offset `+2` / `+3` | `1.50x` XP / Gold / Rep, `+75%` chance for 1 extra drop (`1.75x`, `0` guaranteed extra rolls) |
+
+Server administrators can also configure custom preset slots `4..9` in `mod-twow-autobalance.conf` using `AutoBalance.Preset.<4..9>.*`.
+
+### Extra Drop Chance vs Guaranteed Extra Rolls
+- Fractional `DropRate` values above `1.0` (`1.35` on **Veteran** = `+35%`, `1.75` on **Heroic** = `+75%`) roll a single probabilistic chance per kill to add **1 extra item** (preferring `MinBonusQuality` on bosses), rather than duplicating the full loot table.
+- `ExtraBossRolls` defaults to `0` across all four built-in presets (`0..3`) and can still be customized per slot or in **Live Tuning**.
+
+### Live `-3` to `+3` Level Shift & Dynamic Floor / Ceiling
+- **Level Shift (`-3..+3`)** keeps the configured windows at `0`. Each positive or negative step translates both the skip window and the scaling window by one level. Creatures in a dungeon whose average native level remains in the skip window keep their original levels.
+- **Hybrid scaling** uses 75% of the weighted average of eligible players in the instance and 25% of the highest weighted player level. Humans weigh 1 and bots follow `CountBots` and `BotWeight`. Hybrid and Dynamic both use the creature's native level difference from the highest-level creature to retain level spread within the configured clamps.
+- **Dynamic Floor (`0..5`) & Ceiling (`0..3`)**: Controls how many levels below (`Floor`) or above (`Ceiling`) the highest player level creatures may scale, matching `mod-twow-item-level-scaling`'s `ItemScaling.Dynamic.Floor.*`, `ItemScaling.Dynamic.Ceiling.*`, and `-3..+3` variance model.
+- **Level Mode Priority Order**: Explicit mob/boss override (`inherit`, `offset`, `fixed`, `player`) > live `-3..+3` `levelShift` > active preset's default level rule.
+- **Level 63+ Extrapolation**: Targets above Vanilla level `63` (up to `AutoBalance.Presets.MaxCreatureLevel`) extrapolate smoothly from canonical class progression tables.
+
+---
+
+## 3. Chat Commands (`.ab` / `.autobalance`)
+
+All commands work via `.ab` or `.autobalance`:
+
+- `.ab preset <id|name>` — Switch active difficulty preset (`traveler`, `adventurer`, `veteran`, `heroic`, or `0..9`).
+- `.ab pref ...` — View or update personal preferred preset (`Applied on fresh entry` or with Auto-apply preferred).
+- `.ab levelshift <-3..+3> [floor] [ceiling]` — Set live `-3..+3` creature level shift and optional dynamic `Floor` (`0..5`) / `Ceiling` (`0..3`) overrides.
+- `.ab level <inherit|offset|fixed|player> [value]` — Set explicit mob/boss level mode override.
+- `.ab rates ...` — Inspect or set explicit XP, gold, loot, or reputation multiplier overrides.
+- `.ab tune ...` — Apply combined level/rate tuning overrides.
+- `.ab sync` — Request immediate `TW_AB` v3 state synchronization with the companion addon.
+- `.ab reset` — Reset active preset, level shift, and tuning overrides back to server defaults.
+- `.ab mapstat` / `.ab map` — Show instance scaling diagnostics, active preset, player count, combat lock, and creature count.
+- `.ab creaturestat` / `.ab creature` — Show detailed multipliers and base/scaled stats for the selected creature.
+- `.ab getoffset` / `.ab setoffset <-N .. +N>` — Read or adjust the global player-count difficulty offset (`SEC_DEVELOPER` or console).
+- `.ab reload` — Reload `mod-twow-autobalance.conf` live without restarting (`SEC_ADMINISTRATOR` or console).
+- `.ab info` / `.ab status` — Display module status and active feature toggles.
+
+---
+
+## 4. `mod-twow-autobalance.conf` Overview
+
+Copy `conf/mod-twow-autobalance.conf.dist` to `modules/mod-twow-autobalance.conf` beside `mangosd.conf` (UTF-8 without BOM). Key configuration sections:
+
+- **General & Instance Limits**: `AutoBalance.Enable.Global`, `AutoBalance.Enable.5M..60M`, `AutoBalance.Disable.PerInstance`, `AutoBalance.PlayerLimit.Dungeons.*`, `AutoBalance.PlayerLimit.Raids.*`, `AutoBalance.RaidScalingInDungeons`.
+- **PlayerBots (`TortoiseBots`)**: `AutoBalance.CountBots`, `AutoBalance.BotWeight`.
+- **Curve & Stat Modifiers**: `AutoBalance.InflectionPoint*`, `AutoBalance.StatModifier*`, clamp limits (`MinHPModifier`, `MinManaModifier`, `MinDamageModifier`, `MinCCDurationModifier`, `MaxCCDurationModifier`), `playerCountDifficultyOffset`, `ForcedID*`, `DisabledID`.
+- **Level & Reward Scaling**: `AutoBalance.LevelScaling*`, `AutoBalance.RewardScaling.*` (XP, Money, Loot, Reputation), and boss token rewards (`AutoBalance.reward.*`).
+- **Presets & Custom Slots (`AutoBalance.Preset.<0..9>.*`)**:
+  - `AutoBalance.Presets.Enable`, `AutoBalance.Presets.Default` (`1` = Adventurer), `AutoBalance.Presets.AllowChangeInside`, `AllowInCombat`, `LockAfterBossKill`, `LeaderOnlyInGroup`, `AllowCustomOverrides`, `CustomOverridesGMOnly`, `MaxCreatureLevel`.
+  - `AutoBalance.Preset.<4..9>.*` for optional custom presets (`Name`, `Key`, `Color`, `Mob.*`, `Boss.*`, `XP`, `Gold`, `Rep`, `DropRate`, `ExtraBossRolls`, `MinBonusQuality`, `BonusTokenId`, `BonusTokenCount`, `Respawn`).
+
+---
+
+## 5. `Turtle_AutoBalance` Addon (Client 1.12.1 / 1.18.1)
+
+The companion `Turtle_AutoBalance` addon is distributed separately and targets Turtle WoW clients using interface version 11200.
+
+### Addon Installation
+1. Copy the companion `Turtle_AutoBalance` folder into your WoW client's `Interface/AddOns/` directory so the path is:
+   `<WoW Client>/Interface/AddOns/Turtle_AutoBalance/Turtle_AutoBalance.toc`
+2. Enable **Turtle_AutoBalance** on the character select **AddOns** screen.
+
+### Addon Usage
+
+The addon sends requests through the server's `.ab` commands. For regular players, the realm must have `PlayerCommands = 1`. The UI receives replies on `TW_AB` without requiring a party or guild.
+- Open the panel via `/abui`, `/autobalance`, `/ab`, or the **Turtle_AutoBalance** minimap button.
+- Use the stepped **Preset Slider**, `<` / `>` buttons, or clickable tier labels (`Traveler` -> `Adventurer` -> `Veteran` -> `Heroic`, plus any configured `4..9` custom slots) to switch difficulty without relogging (mouse wheel is intentionally unbound from preset switching).
+- Hover any tier label, status card, toggle (`Auto-open on entry`, `Auto-apply preferred`, `Show compact HUD`), button, or **Live Tuning** input box to see a full tooltip explanation.
+- Adjust the **`-3` to `+3` Creature Level Shift** slider and optional **Dynamic Floor / Ceiling** overrides, or click **Reset to Preset** to restore server defaults.
+
+---
+
+## 6. Server Installation & CMake Build Steps
+
+From the `tortoise-wow` source root, place this module in `modules/mod-twow-autobalance/`:
 
 ```bash
 git clone https://github.com/Ildourol/mod-twow-autobalance.git modules/mod-twow-autobalance
@@ -47,21 +122,16 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DMODULE_MOD_TWOW_AUTOBALA
 cmake --build build --config Release --parallel
 ```
 
-Preserve the CMake options for your existing server and modules. Deploy the rebuilt `mangosd` (`mangosd.exe` on Windows). Copy the module’s `conf/mod-twow-autobalance.conf.dist` to `modules/mod-twow-autobalance.conf` beside the active `mangosd.conf` and restart after completing any setup below.
+Optional CMake flags:
+- `-DMOD_TWOW_AUTOBALANCE_BUILD_TESTS=OFF` — Standalone unit tests (always `OFF` by default).
 
-**Database.** This module ships no SQL migrations.
+Deploy the rebuilt `mangosd` (`mangosd.exe` on Windows), copy `conf/mod-twow-autobalance.conf.dist` to `modules/mod-twow-autobalance.conf` next to `mangosd.conf`, and restart the server. **No SQL migrations are required.**
 
-## 3. Mathematical Methodology
+---
 
-### Inflection Point & Sigmoid Multiplier Formula
+## 7. Mathematical Methodology
 
-Let:
-- $N_{\text{max}}$ be the maximum intended instance capacity (e.g. 5 for normal dungeons, 10/20/40 for raids).
-- $P_{\text{eff}}$ be the adjusted effective player count in the instance.
-- $I_f$ be the configured inflection factor (default: 0.5).
-- $I = N_{\text{max}} \times I_f$ be the resulting player-count inflection point.
-- $F$ be the curve floor.
-- $C$ be the curve ceiling (default: 1.0).
+Let $N_{\text{max}}$ be the instance capacity, $P_{\text{eff}}$ the effective player count, $I = N_{\text{max}} \times I_f$ the inflection point, $F$ the curve floor, and $C$ the curve ceiling:
 
 $$\text{diff} = \frac{N_{\text{max}}}{5.0} \times 1.5$$
 
@@ -71,48 +141,11 @@ $$\text{ceilingAdjustment} = \frac{C}{\text{denom}}$$
 
 $$\text{multiplier} = \left( \frac{\tanh\left(\frac{P_{\text{eff}} - I}{\text{diff}}\right) + 1}{2} \right) \times (C \times \text{ceilingAdjustment} - F) + F$$
 
-Each creature stat (Health, Mana, Armor, Damage, CC Duration) is computed from its unmodified base baseline:
-- $\text{Health} = \max(1, \text{round}(\text{baseHealth} \times \text{multiplier} \times \text{mod}_{\text{global}} \times \text{mod}_{\text{health}} \times \text{ratio}_{\text{level}}))$
-- $\text{Damage} = \text{baseDamage} \times \text{multiplier} \times \text{mod}_{\text{global}} \times \text{mod}_{\text{damage}} \times \text{ratio}_{\text{level}}$
+Preset and player-tuning multipliers compose multiplicatively on top of the baseline sigmoid multiplier and level class-stat ratios, subject to configured minimum/maximum clamp guards.
 
 ---
 
-## 4. Architecture & Non-Intrusive Hooks
-
-| Component | Role | Hook Technique |
-|---|---|---|
-| `AutoBalance.h` | Core data models & structs | Instance-aware keys `(mapId << 32) | instanceId`, separate summons tracking |
-| `AutoBalanceConfig` | Configuration parser | Native `sConfig` reader, whitespace format, structural size guards |
-| `AutoBalanceScaling` | Mathematical scaling engine | Sigmoid inflection, immutable built-in Vanilla curves (lvl 1-63), `UpdateArmor()` |
-| `AutoBalanceManager` | Central state registry | Instance isolation, boot capacity capture, 5-second maintenance cadence |
-| `AutoBalanceScripts` | Engine integration | Filtered `UnitScript`, `PlayerScript`, `AllMapScript`, and `WorldScript` hooks |
-| `AutoBalanceCommands` | GM commands | `.ab` / `.autobalance` subcommands |
-
----
-
-## 5. Chat Commands
-
-All commands can be invoked via `.ab` or `.autobalance`:
-
-- `.ab mapstat` / `.ab map`: Displays diagnostic statistics for the current instance (player counts, min players, combat lock status, level range, active creatures).
-- `.ab creaturestat` / `.ab creature`: Displays detailed multiplier and base/scaled stats for the currently targeted creature.
-- `.ab getoffset`: Displays the active player-count difficulty offset.
-- `.ab setoffset <-N .. +N>`: Adjusts global difficulty offset on the fly and schedules refreshes for all tracked instances (Developer security rank `SEC_DEVELOPER` or console).
-- `.ab reload`: Requests native full configuration reload without restarting the server (Administrator rank `SEC_ADMINISTRATOR` or console).
-- `.ab info`: Displays module status and active feature toggles.
-
----
-
-## 6. PlayerBots (`TortoiseBots`) Interoperability
-
-When running with `TortoiseBots`:
-- Bots with headless sessions (`session->IsHeadless()`) are recognized automatically.
-- Server operators can configure `AutoBalance.CountBots = 1` and `AutoBalance.BotWeight = 1.0` (or fractional values such as `0.8`).
-- Headless bot sessions are automatically filtered out from chat announcements, avoiding packet allocation overhead.
-
----
-
-## 7. Credits
+## 8. Credits
 
 - Based on the original AzerothCore `mod-autobalance` module by **VAS**, **CVMagic**, and the **AzerothCore Community**.
-- Adapted for TortoiseWoW / Turtle WoW (Vanilla 1.12.1 / client 1.18.1.7272).
+- Adapted and extended for TortoiseWoW / Turtle WoW (Vanilla 1.12.1 / client 1.18.1.7272).

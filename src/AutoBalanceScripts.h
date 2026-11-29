@@ -22,10 +22,13 @@ class AutoBalancePlayerScript : public PlayerScript
 public:
     AutoBalancePlayerScript();
     void OnLogin(Player* player) override;
+    void OnLogout(Player* player) override;
     void OnLevelChanged(Player* player, uint8 oldLevel) override;
     void OnGiveXP(Player* player, uint32& amount, Unit* victim) override;
     void OnMoneyChanged(Player* player, int32& amount) override;
+    void OnReputationChange(Player* player, uint32 factionId, int32& standing) override;
     void OnCreatureKill(Player* killer, Creature* killed) override;
+    bool OnAddonMessage(Player* from, std::string const& msg) override;
 };
 
 class AutoBalanceUnitScript : public UnitScript
@@ -50,6 +53,23 @@ public:
     void OnPlayerLeaveAll(Map* map, Player* player) override;
     void OnDestroyMap(Map* map) override;
     void OnMapUpdate(Map* map, uint32 diff) override;
+};
+
+class AutoBalanceLootScript : public LootScript
+{
+public:
+    AutoBalanceLootScript();
+    void OnBeforeLootItemAdded(LootStoreItem& storeItem, Loot& loot) override;
+    bool OnBeforeLootGenerated(Loot& loot, uint32 lootId, LootTemplate const& lootTemplate,
+        LootStore const& lootStore, Player const* lootOwner, bool personal,
+        bool noEmptyError, WorldObject const* looted) override;
+};
+
+class AutoBalanceServerScript : public ServerScript
+{
+public:
+    AutoBalanceServerScript();
+    bool CanPacketReceive(WorldSession* session, WorldPacket const& packet) override;
 };
 
 #endif // MOD_TWOW_AUTOBALANCE_SCRIPTS_H

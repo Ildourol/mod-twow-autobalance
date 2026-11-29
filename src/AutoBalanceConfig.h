@@ -111,6 +111,31 @@ public:
     bool IsCountBotsEnabled() const { return m_countBots; }
     float GetBotWeight() const { return m_botWeight; }
 
+    // Dynamic Difficulty Presets & Addon Protocol
+    bool IsPresetsEnabled() const { return m_presetsEnable; }
+    uint8 GetPresetsDefaultId() const { return m_presetsDefaultId; }
+    bool IsPresetsPopupOnEnter() const { return m_presetsPopupOnEnter; }
+    bool IsPresetsAllowChangeInside() const { return m_presetsAllowChangeInside; }
+    bool IsPresetsAllowInCombat() const { return m_presetsAllowInCombat; }
+    bool IsPresetsLockAfterBossKill() const { return m_presetsLockAfterBossKill; }
+    bool IsPresetsLeaderOnlyInGroup() const { return m_presetsLeaderOnlyInGroup; }
+    bool IsPresetsAllowCustomOverrides() const { return m_presetsAllowCustomOverrides; }
+    bool IsPresetsCustomOverridesGMOnly() const { return m_presetsCustomOverridesGMOnly; }
+    bool IsPresetsAllowBoostToggles() const { return m_presetsAllowBoostToggles; }
+    bool IsPresetsBoostDefaultGold() const { return m_presetsBoostDefaultGold; }
+    bool IsPresetsBoostDefaultXP() const { return m_presetsBoostDefaultXP; }
+    bool IsPresetsBoostDefaultDrop() const { return m_presetsBoostDefaultDrop; }
+    uint8 GetPresetsMaxCreatureLevel() const { return m_presetsMaxCreatureLevel; }
+    bool IsPresetsScaleVisualSize() const { return m_presetsScaleVisualSize; }
+    bool IsPresetsScaleAttackSpeed() const { return m_presetsScaleAttackSpeed; }
+    bool IsPresetsScaleRespawn() const { return m_presetsScaleRespawn; }
+    bool IsPresetsScaleReputation() const { return m_presetsScaleReputation; }
+    bool IsPresetsScaleLoot() const { return m_presetsScaleLoot; }
+    bool IsPresetsNotifyOnChange() const { return m_presetsNotifyOnChange; }
+    float GetPresetsMaxDropRate() const { return m_presetsMaxDropRate; }
+    uint32 GetPresetsMaxExtraBossRolls() const { return m_presetsMaxExtraBossRolls; }
+    float GetPresetsMaxRewardMultiplier() const { return m_presetsMaxRewardMultiplier; }
+
     // Exceptions & Special Entity Tracking
     bool IsSpellToNeverModify(uint32 spellId) const;
     bool IsSpellThatSpendsPlayerHealth(uint32 spellId) const;
@@ -221,6 +246,31 @@ private:
     // PlayerBots (TortoiseBots)
     bool m_countBots = true;
     float m_botWeight = 1.0f;
+
+    // Dynamic Difficulty Presets & Safety Caps
+    bool m_presetsEnable = true;
+    uint8 m_presetsDefaultId = 1;
+    bool m_presetsPopupOnEnter = true;
+    bool m_presetsAllowChangeInside = true;
+    bool m_presetsAllowInCombat = false;
+    bool m_presetsLockAfterBossKill = true;
+    bool m_presetsLeaderOnlyInGroup = true;
+    bool m_presetsAllowCustomOverrides = true;
+    bool m_presetsCustomOverridesGMOnly = false;
+    bool m_presetsAllowBoostToggles = true;
+    bool m_presetsBoostDefaultGold = false;
+    bool m_presetsBoostDefaultXP = false;
+    bool m_presetsBoostDefaultDrop = false;
+    uint8 m_presetsMaxCreatureLevel = 65;
+    bool m_presetsScaleVisualSize = true;
+    bool m_presetsScaleAttackSpeed = true;
+    bool m_presetsScaleRespawn = true;
+    bool m_presetsScaleReputation = true;
+    bool m_presetsScaleLoot = true;
+    bool m_presetsNotifyOnChange = true;
+    float m_presetsMaxDropRate = 5.0f;
+    uint32 m_presetsMaxExtraBossRolls = 5;
+    float m_presetsMaxRewardMultiplier = 10.0f;
 
     // Special entity rules
     std::unordered_set<uint32> m_spellIdsToNeverModify;

@@ -7,14 +7,36 @@
 #include "AutoBalanceScripts.h"
 #include "AutoBalanceManager.h"
 #include "AutoBalanceConfig.h"
+#include "AutoBalancePresets.h"
 #include "AutoBalanceScaling.h"
 #include "Objects/Player.h"
 #include "Objects/Creature.h"
+#include "Objects/ItemPrototype.h"
 #include "Maps/Map.h"
 #include "Spells/SpellAuras.h"
 #include "Chat/Chat.h"
+#include "LootMgr.h"
+#include "ObjectMgr.h"
+#include "Protocol/Opcodes.h"
+#include "ReputationMgr.h"
+#include "Util.h"
+#include "World.h"
+#include "WorldPacket.h"
+#include "WorldSession.h"
 #include "Log.h"
+#include <algorithm>
 #include <cmath>
+
+namespace
+{
+    thread_local bool s_inBonusLootGeneration = false;
+
+    struct BonusLootGuard
+    {
+        BonusLootGuard() { s_inBonusLootGeneration = true; }
+        ~BonusLootGuard() { s_inBonusLootGeneration = false; }
+    };
+}
 
 // --- AutoBalanceWorldScript --------------------------------------------------
 
@@ -42,26 +64,36 @@ void AutoBalanceWorldScript::OnAfterConfigLoad(bool reload)
 AutoBalancePlayerScript::AutoBalancePlayerScript()
     : PlayerScript("AutoBalancePlayerScript", {
         PLAYERHOOK_ON_LOGIN,
+        PLAYERHOOK_ON_LOGOUT,
         PLAYERHOOK_ON_LEVEL_CHANGED,
         PLAYERHOOK_ON_GIVE_EXP,
         PLAYERHOOK_ON_MONEY_CHANGED,
-        PLAYERHOOK_ON_CREATURE_KILL
+        PLAYERHOOK_ON_REPUTATION_CHANGE,
+        PLAYERHOOK_ON_CREATURE_KILL,
+        PLAYERHOOK_ON_ADDON_MESSAGE
     })
 {
 }
 
 void AutoBalancePlayerScript::OnLogin(Player* player)
 {
-    if (!player || !sABConfig.IsAnnouncementEnabled())
+    if (!player)
         return;
 
     if (player->GetSession() && player->GetSession()->IsHeadless())
         return;
 
-    if (sABConfig.IsGlobalEnabled())
+    if (sABConfig.IsAnnouncementEnabled() && sABConfig.IsGlobalEnabled())
     {
         ChatHandler(player).SendSysMessage("This server is running the |cff4CFF00AutoBalance |rmodule.");
     }
+
+    sAutoBalanceMgr.SendFullSyncToPlayer(player);
+}
+
+void AutoBalancePlayerScript::OnLogout(Player* player)
+{
+    sAutoBalanceMgr.HandlePlayerLogout(player);
 }
 
 void AutoBalancePlayerScript::OnLevelChanged(Player* player, uint8 /*oldLevel*/)
@@ -76,7 +108,10 @@ void AutoBalancePlayerScript::OnLevelChanged(Player* player, uint8 /*oldLevel*/)
 
 void AutoBalancePlayerScript::OnGiveXP(Player* player, uint32& amount, Unit* victim)
 {
-    if (!player || !victim || amount == 0 || !sABConfig.IsRewardScalingXPEnabled())
+    if (!player || !victim || amount == 0)
+        return;
+
+    if (!sABConfig.IsRewardScalingXPEnabled() && !sABConfig.IsPresetsEnabled())
         return;
 
     if (!victim->IsCreature())
@@ -99,6 +134,13 @@ void AutoBalancePlayerScript::OnGiveXP(Player* player, uint32& amount, Unit* vic
     if (!cInfo->isActive || cInfo->xpModifier <= 0.0f)
         return;
 
+    if (!sABConfig.IsRewardScalingXPEnabled())
+    {
+        if (std::fabs(cInfo->xpModifier - 1.0f) > 0.0001f)
+            amount = std::max<uint32>(1u, static_cast<uint32>(std::round(static_cast<float>(amount) * cInfo->xpModifier)));
+        return;
+    }
+
     if (sABConfig.GetRewardScalingMethod() == AUTOBALANCE_SCALING_DYNAMIC)
     {
         amount = static_cast<uint32>(std::round(static_cast<float>(amount) * cInfo->xpModifier));
@@ -116,7 +158,10 @@ void AutoBalancePlayerScript::OnGiveXP(Player* player, uint32& amount, Unit* vic
 
 void AutoBalancePlayerScript::OnMoneyChanged(Player* player, int32& amount)
 {
-    if (!player || amount <= 0 || !sABConfig.IsRewardScalingMoneyEnabled())
+    if (!player || amount <= 0)
+        return;
+
+    if (!sABConfig.IsRewardScalingMoneyEnabled() && !sABConfig.IsPresetsEnabled())
         return;
 
     Map* map = player->GetMap();
@@ -127,21 +172,34 @@ void AutoBalancePlayerScript::OnMoneyChanged(Player* player, int32& amount)
     if (!mapInfo)
         return;
 
-    std::lock_guard<std::recursive_mutex> guard(mapInfo->stateLock);
-    if (!mapInfo->enabled)
-        return;
+    float presetGoldMult = 1.0f;
+    uint8 playerCount = 0;
+    {
+        std::lock_guard<std::recursive_mutex> guard(mapInfo->stateLock);
+        if (!mapInfo->enabled)
+            return;
+        presetGoldMult = AutoBalanceScaling::GetEffectiveGoldMultiplier(*mapInfo);
+        playerCount = mapInfo->playerCount;
+    }
 
     ObjectGuid const lootGuid = player->GetLootGuid();
     if (lootGuid.IsCreature())
     {
         uint64 const instanceKey = sAutoBalanceMgr.GetMapKey(map);
         AutoBalanceManager::CreatureInfoPtr cInfo = sAutoBalanceMgr.GetCreatureInfo(instanceKey, lootGuid);
-        float moneyMod = sABConfig.GetRewardScalingMoneyModifier();
+        float moneyMod = sABConfig.IsRewardScalingMoneyEnabled() ? sABConfig.GetRewardScalingMoneyModifier() * presetGoldMult : presetGoldMult;
         if (cInfo)
         {
             std::lock_guard<std::recursive_mutex> creatureGuard(cInfo->stateLock);
             if (cInfo->isActive)
                 moneyMod = cInfo->moneyModifier;
+        }
+
+        if (!sABConfig.IsRewardScalingMoneyEnabled())
+        {
+            if (std::fabs(moneyMod - 1.0f) > 0.0001f)
+                amount = std::max<int32>(1, static_cast<int32>(std::round(static_cast<float>(amount) * moneyMod)));
+            return;
         }
 
         if (sABConfig.GetRewardScalingMethod() == AUTOBALANCE_SCALING_DYNAMIC)
@@ -153,21 +211,66 @@ void AutoBalancePlayerScript::OnMoneyChanged(Player* player, int32& amount)
             uint32 const maxPlayers = AutoBalanceScaling::GetMapMaxPlayers(map);
             if (maxPlayers > 0)
             {
-                float const ratio = static_cast<float>(mapInfo->playerCount) / static_cast<float>(maxPlayers);
+                float const ratio = static_cast<float>(playerCount) / static_cast<float>(maxPlayers);
                 amount = static_cast<int32>(std::round(static_cast<float>(amount) * moneyMod * ratio));
             }
         }
     }
     else
     {
+        if (!sABConfig.IsRewardScalingMoneyEnabled())
+            return;
+
         // Container / non-creature loot distribution in Fixed mode
-        uint32 const maxPlayers = AutoBalanceScaling::GetMapMaxPlayers(map);
-        if (maxPlayers > 0)
+        if (sABConfig.GetRewardScalingMethod() == AUTOBALANCE_SCALING_FIXED)
         {
-            float const ratio = static_cast<float>(mapInfo->playerCount) / static_cast<float>(maxPlayers);
-            amount = static_cast<int32>(std::round(static_cast<float>(amount) * ratio));
+            uint32 const maxPlayers = AutoBalanceScaling::GetMapMaxPlayers(map);
+            if (maxPlayers > 0)
+            {
+                float const ratio = static_cast<float>(playerCount) / static_cast<float>(maxPlayers);
+                amount = static_cast<int32>(std::round(static_cast<float>(amount) * ratio));
+            }
         }
     }
+}
+
+void AutoBalancePlayerScript::OnReputationChange(Player* player, uint32 factionId, int32& standing)
+{
+    if (!player || !sABConfig.IsGlobalEnabled() || !sABConfig.IsPresetsEnabled() || !sABConfig.IsPresetsScaleReputation())
+        return;
+
+    Map* map = player->GetMap();
+    if (!map || !map->IsDungeon())
+        return;
+
+    AutoBalanceManager::MapInfoPtr mapInfo = sAutoBalanceMgr.GetMapInfo(map);
+    if (!mapInfo)
+        return;
+
+    float repMult = 1.0f;
+    {
+        std::lock_guard<std::recursive_mutex> guard(mapInfo->stateLock);
+        if (!mapInfo->enabled)
+            return;
+        repMult = AutoBalanceScaling::GetEffectiveRepMultiplier(*mapInfo);
+    }
+
+    if (std::fabs(repMult - 1.0f) <= 0.0001f)
+        return;
+
+    int32 const current = player->GetReputationMgr().GetReputation(factionId);
+    int32 const delta = standing - current;
+    if (delta <= 0)
+        return;
+
+    int32 const scaledDelta = std::max<int32>(1, static_cast<int32>(std::round(static_cast<float>(delta) * repMult)));
+    int64 newStanding = static_cast<int64>(current) + static_cast<int64>(scaledDelta);
+    if (newStanding > ReputationMgr::Reputation_Cap)
+        newStanding = ReputationMgr::Reputation_Cap;
+    else if (newStanding < ReputationMgr::Reputation_Bottom)
+        newStanding = ReputationMgr::Reputation_Bottom;
+
+    standing = static_cast<int32>(newStanding);
 }
 
 void AutoBalancePlayerScript::OnCreatureKill(Player* killer, Creature* killed)
@@ -205,6 +308,18 @@ void AutoBalancePlayerScript::OnCreatureKill(Player* killer, Creature* killed)
 
         player->AddItem(rewardToken, 1);
     }
+}
+
+bool AutoBalancePlayerScript::OnAddonMessage(Player* from, std::string const& msg)
+{
+    if (!from || !from->GetSession() || from->GetSession()->IsHeadless())
+        return false;
+
+    if (msg.rfind("TW_AB\t", 0) != 0)
+        return false;
+
+    sAutoBalanceMgr.HandleAddonMessage(from, msg.substr(6));
+    return true;
 }
 
 // --- AutoBalanceUnitScript ---------------------------------------------------
@@ -471,7 +586,56 @@ void AutoBalanceUnitScript::OnUnitDeath(Unit* unit, Unit* /*killer*/)
     if (!unit || !unit->IsCreature())
         return;
 
-    sAutoBalanceMgr.OnCreatureDeath(static_cast<Creature*>(unit));
+    Creature* creature = static_cast<Creature*>(unit);
+    sAutoBalanceMgr.OnCreatureDeath(creature);
+
+    if (!sABConfig.IsGlobalEnabled() || !sABConfig.IsPresetsEnabled() || !sABConfig.IsPresetsScaleLoot())
+        return;
+
+    if (creature->loot.items.empty())
+        return;
+
+    Map* map = creature->GetMap();
+    if (!map || !map->IsDungeon())
+        return;
+
+    AutoBalanceManager::MapInfoPtr mapInfo = sAutoBalanceMgr.GetMapInfo(map);
+    if (!mapInfo)
+        return;
+
+    float dropRate = 1.0f;
+    {
+        std::lock_guard<std::recursive_mutex> guard(mapInfo->stateLock);
+        if (!mapInfo->enabled)
+            return;
+        dropRate = AutoBalanceScaling::GetEffectiveDropRate(*mapInfo);
+    }
+
+    if (dropRate >= 0.999f)
+        return;
+
+    if (!sAutoBalanceMgr.IsCreatureScaled(creature))
+        return;
+
+    for (LootItem& item : creature->loot.items)
+    {
+        if (item.is_looted || item.is_blocked || item.needs_quest || item.freeforall || item.conditionId)
+            continue;
+
+        ItemPrototype const* proto = sObjectMgr.GetItemPrototype(item.itemid);
+        if (proto && (proto->Class == ITEM_CLASS_QUEST || proto->StartQuest != 0))
+            continue;
+
+        if (!roll_chance_f(dropRate * 100.0f))
+        {
+            item.is_looted = true;
+            if ((!proto || !(proto->Flags & ITEM_FLAG_PARTY_LOOT)) && creature->loot.unlootedCount > 0)
+                --creature->loot.unlootedCount;
+        }
+    }
+
+    if (creature->loot.isLooted())
+        creature->RemoveFlag(UNIT_DYNAMIC_FLAGS, UNIT_DYNFLAG_LOOTABLE);
 }
 
 // --- AutoBalanceAllMapScript -------------------------------------------------
@@ -499,4 +663,281 @@ void AutoBalanceAllMapScript::OnDestroyMap(Map* map)
 void AutoBalanceAllMapScript::OnMapUpdate(Map* map, uint32 diff)
 {
     sAutoBalanceMgr.OnMapUpdate(map, diff);
+}
+
+// --- AutoBalanceLootScript ---------------------------------------------------
+
+AutoBalanceLootScript::AutoBalanceLootScript()
+    : LootScript("AutoBalanceLootScript")
+{
+}
+
+void AutoBalanceLootScript::OnBeforeLootItemAdded(LootStoreItem& storeItem, Loot& loot)
+{
+    if (s_inBonusLootGeneration)
+        return;
+
+    if (!sABConfig.IsGlobalEnabled() || !sABConfig.IsPresetsEnabled() || !sABConfig.IsPresetsScaleLoot())
+        return;
+
+    if (storeItem.needs_quest || storeItem.mincountOrRef <= 0 || storeItem.maxcount <= storeItem.mincountOrRef)
+        return;
+
+    WorldObject const* target = loot.GetLootTarget();
+    if (!target || target->GetTypeId() != TYPEID_UNIT)
+        return;
+
+    Map* map = target->GetMap();
+    if (!map || !map->IsDungeon())
+        return;
+
+    AutoBalanceManager::MapInfoPtr mapInfo = sAutoBalanceMgr.GetMapInfo(map);
+    if (!mapInfo)
+        return;
+
+    float dropRate = 1.0f;
+    {
+        std::lock_guard<std::recursive_mutex> guard(mapInfo->stateLock);
+        if (!mapInfo->enabled)
+            return;
+        dropRate = AutoBalanceScaling::GetEffectiveDropRate(*mapInfo);
+    }
+
+    if (dropRate < 0.999f)
+    {
+        uint32 const minC = static_cast<uint32>(storeItem.mincountOrRef);
+        uint32 const scaledMax = std::max(minC, static_cast<uint32>(std::round(static_cast<float>(storeItem.maxcount) * dropRate)));
+        storeItem.maxcount = static_cast<uint8>(std::min<uint32>(255u, scaledMax));
+    }
+}
+
+bool AutoBalanceLootScript::OnBeforeLootGenerated(Loot& loot, uint32 /*lootId*/, LootTemplate const& lootTemplate,
+    LootStore const& lootStore, Player const* lootOwner, bool /*personal*/,
+    bool /*noEmptyError*/, WorldObject const* looted)
+{
+    if (s_inBonusLootGeneration)
+        return false;
+
+    if (!sABConfig.IsGlobalEnabled() || !sABConfig.IsPresetsEnabled() || !sABConfig.IsPresetsScaleLoot())
+        return false;
+
+    if (&lootStore != &LootTemplates_Creature)
+        return false;
+
+    if (!lootOwner || !looted || looted->GetTypeId() != TYPEID_UNIT)
+        return false;
+
+    Creature* creature = const_cast<Creature*>(static_cast<Creature const*>(looted));
+    Map* map = creature->GetMap();
+    if (!map || !map->IsDungeon())
+        return false;
+
+    AutoBalanceManager::MapInfoPtr mapInfo = sAutoBalanceMgr.GetMapInfo(map);
+    if (!mapInfo)
+        return false;
+
+    AutoBalanceManager::CreatureInfoPtr cInfo = sAutoBalanceMgr.GetCreatureInfo(creature);
+    bool isActive = false;
+    bool isBoss = false;
+    if (cInfo)
+    {
+        std::lock_guard<std::recursive_mutex> guard(cInfo->stateLock);
+        isActive = cInfo->isActive;
+        isBoss = cInfo->isBoss;
+    }
+    else
+    {
+        isActive = AutoBalanceScaling::IsCreatureRelevant(creature);
+        isBoss = AutoBalanceScaling::IsBoss(creature);
+    }
+
+    if (!isActive)
+        return false;
+
+    float dropRate = 1.0f;
+    uint32 extraBossRolls = 0;
+    uint32 minBonusQuality = 2;
+    {
+        std::lock_guard<std::recursive_mutex> guard(mapInfo->stateLock);
+        if (!mapInfo->enabled)
+            return false;
+        dropRate = AutoBalanceScaling::GetEffectiveDropRate(*mapInfo);
+        extraBossRolls = isBoss ? AutoBalanceScaling::GetEffectiveExtraBossRolls(*mapInfo) : 0u;
+        minBonusQuality = AutoBalanceScaling::GetEffectiveMinBonusQuality(*mapInfo);
+    }
+
+    uint32 dropBonusRolls = 0;
+    if (dropRate > 1.001f)
+    {
+        float const extraChance = dropRate - 1.0f;
+        dropBonusRolls = static_cast<uint32>(std::floor(extraChance));
+        float const rem = extraChance - static_cast<float>(dropBonusRolls);
+        if (rem > 0.001f && roll_chance_f(rem * 100.0f))
+            ++dropBonusRolls;
+    }
+
+    if (dropBonusRolls == 0 && extraBossRolls == 0)
+        return false;
+
+    uint32 const maxBonusItems = isBoss ? 6u : 3u;
+    uint32 bonusAdded = 0;
+
+    BonusLootGuard guard;
+
+    auto const canAddBonusItem = [&](LootItem const& bItem, uint32 minQualityFilter) -> bool
+    {
+        if (bItem.needs_quest)
+            return false;
+
+        ItemPrototype const* proto = sObjectMgr.GetItemPrototype(bItem.itemid);
+        if (!proto || proto->Class == ITEM_CLASS_QUEST || proto->StartQuest != 0)
+            return false;
+
+        if (proto->Quality < minQualityFilter)
+            return false;
+
+        if (proto->MaxCount == 1)
+        {
+            for (LootItem const& existing : loot.items)
+            {
+                if (existing.itemid == bItem.itemid)
+                    return false;
+            }
+        }
+
+        return true;
+    };
+
+    auto const pushBonusItem = [&](LootItem const& bItem)
+    {
+        ItemPrototype const* proto = sObjectMgr.GetItemPrototype(bItem.itemid);
+        loot.items.push_back(bItem);
+        if (!bItem.conditionId && (!proto || !(proto->Flags & ITEM_FLAG_PARTY_LOOT)))
+            ++loot.unlootedCount;
+        ++bonusAdded;
+    };
+
+    auto const performRoll = [&](uint32 minQualityFilter, uint32 maxItemsForThisRoll, uint32 preferredMinQuality)
+    {
+        if (bonusAdded >= maxBonusItems || loot.items.size() >= MAX_NR_LOOT_ITEMS || maxItemsForThisRoll == 0)
+            return;
+
+        Loot bonusLoot(looted);
+        bonusLoot.SetTeam(Team(loot.GetTeam()));
+        bonusLoot.ProcessLootTemplate(lootTemplate, lootStore, lootOwner);
+
+        uint32 addedThisRoll = 0;
+        if (preferredMinQuality > minQualityFilter)
+        {
+            for (LootItem const& bItem : bonusLoot.items)
+            {
+                if (addedThisRoll >= maxItemsForThisRoll || bonusAdded >= maxBonusItems || loot.items.size() >= MAX_NR_LOOT_ITEMS)
+                    break;
+                if (!canAddBonusItem(bItem, preferredMinQuality))
+                    continue;
+                pushBonusItem(bItem);
+                ++addedThisRoll;
+            }
+        }
+
+        for (LootItem const& bItem : bonusLoot.items)
+        {
+            if (addedThisRoll >= maxItemsForThisRoll || bonusAdded >= maxBonusItems || loot.items.size() >= MAX_NR_LOOT_ITEMS)
+                break;
+            if (!canAddBonusItem(bItem, minQualityFilter))
+                continue;
+            if (preferredMinQuality > minQualityFilter)
+            {
+                ItemPrototype const* proto = sObjectMgr.GetItemPrototype(bItem.itemid);
+                if (proto && proto->Quality >= preferredMinQuality)
+                    continue;
+            }
+            pushBonusItem(bItem);
+            ++addedThisRoll;
+        }
+    };
+
+    // Each probabilistic dropRate > 1.0 hit yields at most 1 extra drop (preferring minBonusQuality on bosses).
+    for (uint32 i = 0; i < dropBonusRolls; ++i)
+        performRoll(ITEM_QUALITY_POOR, 1u, isBoss ? minBonusQuality : ITEM_QUALITY_POOR);
+
+    for (uint32 i = 0; i < extraBossRolls; ++i)
+        performRoll(minBonusQuality, maxBonusItems, minBonusQuality);
+
+    // Never suppress base loot generation (core or mod-twow-quest-party-loot)
+    return false;
+}
+
+// --- AutoBalanceServerScript -------------------------------------------------
+
+AutoBalanceServerScript::AutoBalanceServerScript()
+    : ServerScript("AutoBalanceServerScript", { SERVERHOOK_CAN_PACKET_RECEIVE })
+{
+}
+
+bool AutoBalanceServerScript::CanPacketReceive(WorldSession* session, WorldPacket const& packet)
+{
+    if (packet.GetOpcode() != CMSG_MESSAGECHAT)
+        return true;
+
+    if (!session || session->IsHeadless())
+        return true;
+
+    if (!sWorld.getConfig(CONFIG_BOOL_ADDON_CHANNEL))
+        return true;
+
+    if (packet.size() < sizeof(uint32) * 2)
+        return true;
+
+    try
+    {
+        WorldPacket pkt(packet);
+        pkt.rpos(0);
+
+        uint32 type = 0;
+        uint32 lang = 0;
+        pkt >> type >> lang;
+
+        if (lang != LANG_ADDON)
+            return true;
+
+        std::string msg;
+        switch (type)
+        {
+            case CHAT_MSG_CHANNEL:
+            {
+                std::string channel;
+                pkt >> channel;
+                pkt >> msg;
+                break;
+            }
+            case CHAT_MSG_PARTY:
+            case CHAT_MSG_GUILD:
+            case CHAT_MSG_OFFICER:
+            case CHAT_MSG_RAID:
+            case CHAT_MSG_RAID_LEADER:
+            case CHAT_MSG_RAID_WARNING:
+            case CHAT_MSG_BATTLEGROUND:
+            case CHAT_MSG_BATTLEGROUND_LEADER:
+            {
+                pkt >> msg;
+                break;
+            }
+            default:
+                return true;
+        }
+
+        if (msg.rfind("TW_AB\t", 0) != 0)
+            return true;
+
+        Player* player = session->GetPlayer();
+        if (player && player->IsInWorld())
+            sAutoBalanceMgr.HandleAddonMessage(player, msg.substr(6));
+
+        return false;
+    }
+    catch (...)
+    {
+        return true;
+    }
 }

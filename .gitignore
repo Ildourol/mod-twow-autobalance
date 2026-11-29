@@ -16,3 +16,5 @@ bin/
 .vs/
 .idea/
 .vscode/
+__pycache__/
+*.pyc

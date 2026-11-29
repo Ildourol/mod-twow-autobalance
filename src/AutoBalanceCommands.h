@@ -22,6 +22,15 @@ private:
     static bool HandleSetOffset(ChatHandler* handler, std::string const& args);
     static bool HandleReload(ChatHandler* handler);
     static bool HandleInfo(ChatHandler* handler);
+    static bool HandlePreset(ChatHandler* handler, std::string const& args);
+    static bool HandlePref(ChatHandler* handler, std::string const& args);
+    static bool HandleBoost(ChatHandler* handler, std::string const& args);
+    static bool HandleLevelShift(ChatHandler* handler, std::string const& args);
+    static bool HandleLevel(ChatHandler* handler, std::string const& args);
+    static bool HandleRates(ChatHandler* handler, std::string const& args);
+    static bool HandleTune(ChatHandler* handler, std::string const& args);
+    static bool HandleSync(ChatHandler* handler);
+    static bool HandleReset(ChatHandler* handler);
 };
 
 #endif // MOD_TWOW_AUTOBALANCE_COMMANDS_H

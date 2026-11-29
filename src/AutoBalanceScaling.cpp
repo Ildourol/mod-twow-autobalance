@@ -7,6 +7,7 @@
 #include "AutoBalanceScaling.h"
 #include "AutoBalanceClassStatsData.h"
 #include "AutoBalanceManager.h"
+#include "AutoBalancePresets.h"
 #include "Maps/Map.h"
 #include "Objects/Creature.h"
 #include "Objects/Player.h"
@@ -19,14 +20,39 @@
 namespace AutoBalanceScaling
 {
 
-static inline CanonicalClassLevelStats const& GetCanonicalClassStats(uint8 unitClass, uint8 level)
+static inline CanonicalClassLevelStats GetCanonicalClassStats(uint8 unitClass, uint8 level)
 {
-    uint8 const lvl = static_cast<uint8>(std::max<uint8>(1, std::min<uint8>(63, level)));
+    CanonicalClassLevelStats const* table = g_CanonicalClassWarriorStats;
     if (unitClass == 8)
-        return g_CanonicalClassMageStats[lvl];
-    if (unitClass == 2)
-        return g_CanonicalClassPaladinStats[lvl];
-    return g_CanonicalClassWarriorStats[lvl];
+        table = g_CanonicalClassMageStats;
+    else if (unitClass == 2)
+        table = g_CanonicalClassPaladinStats;
+
+    if (level <= 63)
+    {
+        uint8 const lvl = static_cast<uint8>(std::max<uint8>(1, level));
+        return table[lvl];
+    }
+
+    uint32 const extra = static_cast<uint32>(level) - 63u;
+    CanonicalClassLevelStats const& s62 = table[62];
+    CanonicalClassLevelStats const& s63 = table[63];
+    CanonicalClassLevelStats out = s63;
+
+    if (s62.health > 0 && s63.health > 0)
+        out.health = static_cast<uint32>(std::round(static_cast<double>(s63.health) *
+            std::pow(static_cast<double>(s63.health) / static_cast<double>(s62.health), extra)));
+    if (s62.meleeDamage > 0.0f && s63.meleeDamage > 0.0f)
+        out.meleeDamage = static_cast<float>(static_cast<double>(s63.meleeDamage) *
+            std::pow(static_cast<double>(s63.meleeDamage) / static_cast<double>(s62.meleeDamage), extra));
+    if (s62.armor > 0 && s63.armor > 0)
+        out.armor = static_cast<uint32>(std::round(static_cast<double>(s63.armor) *
+            std::pow(static_cast<double>(s63.armor) / static_cast<double>(s62.armor), extra)));
+    if (s62.mana > 0 && s63.mana > 0)
+        out.mana = static_cast<uint32>(std::round(static_cast<double>(s63.mana) *
+            std::pow(static_cast<double>(s63.mana) / static_cast<double>(s62.mana), extra)));
+
+    return out;
 }
 
 float GetClassLevelHealth(uint8 unitClass, uint8 level)
@@ -377,50 +403,214 @@ float GetDefaultMultiplier(uint32 maxPlayers, float adjustedPlayerCount, AutoBal
     return defaultMultiplier;
 }
 
-uint8 CalculateScaledLevel(Creature* creature, AutoBalanceMapInfo const& mapInfo, uint8 unmodifiedLevel)
+static uint8 CalculateBaseScaledLevel(AutoBalanceMapInfo const& mapInfo, uint8 unmodifiedLevel, int levelShift = 0)
 {
-    if (!creature || !mapInfo.isLevelScalingEnabled)
-        return unmodifiedLevel;
-
-    if (mapInfo.highestPlayerLevel == 0)
-        return unmodifiedLevel;
-
+    bool const presetsOn = sABConfig.IsPresetsEnabled();
+    bool const hasFloorCeilOverride = presetsOn && (mapInfo.overrides.dynamicFloorOverride >= 0 || mapInfo.overrides.dynamicCeilingOverride >= 0);
     int const baseLevel = static_cast<int>(unmodifiedLevel);
-    // Hard clamp player level to Vanilla maximum level 60
-    int const playerLevel = std::min(60, static_cast<int>(mapInfo.highestPlayerLevel));
+    int const maxLvl = std::max(60, static_cast<int>(sABConfig.GetPresetsMaxCreatureLevel()));
+    if ((!mapInfo.isLevelScalingEnabled && !hasFloorCeilOverride) || mapInfo.levelScalingPlayerLevel == 0)
+        return levelShift == 0 ? unmodifiedLevel : static_cast<uint8>(std::max(1, std::min(maxLvl, baseLevel + levelShift)));
 
-    float const dungeonLevel = (mapInfo.avgCreatureLevel > 0.0f) ? mapInfo.avgCreatureLevel :
-        ((mapInfo.highestCreatureLevel > 0 && mapInfo.lowestCreatureLevel > 0)
-            ? static_cast<float>(mapInfo.highestCreatureLevel + mapInfo.lowestCreatureLevel) / 2.0f
-            : static_cast<float>(unmodifiedLevel));
+    // Translating the reference moves both windows without changing their widths.
+    int const playerLevel = static_cast<int>(mapInfo.levelScalingPlayerLevel) + levelShift;
 
-    int const skipHigher = static_cast<int>(mapInfo.levelScalingSkipHigherLevels);
-    int const skipLower  = static_cast<int>(mapInfo.levelScalingSkipLowerLevels);
+    int const effFloor = (presetsOn && mapInfo.overrides.dynamicFloorOverride >= 0)
+        ? static_cast<int>(mapInfo.overrides.dynamicFloorOverride)
+        : static_cast<int>(mapInfo.levelScalingDynamicFloor);
+    int const effCeiling = (presetsOn && mapInfo.overrides.dynamicCeilingOverride >= 0)
+        ? static_cast<int>(mapInfo.overrides.dynamicCeilingOverride)
+        : static_cast<int>(mapInfo.levelScalingDynamicCeiling);
 
-    if (skipHigher > 0 && dungeonLevel <= static_cast<float>(playerLevel + skipHigher) &&
-        skipLower > 0 && dungeonLevel >= static_cast<float>(playerLevel - skipLower))
+    if (!hasFloorCeilOverride)
+    {
+        float const dungeonLevel = (mapInfo.avgCreatureLevel > 0.0f) ? mapInfo.avgCreatureLevel :
+            ((mapInfo.highestCreatureLevel > 0 && mapInfo.lowestCreatureLevel > 0)
+                ? static_cast<float>(mapInfo.highestCreatureLevel + mapInfo.lowestCreatureLevel) / 2.0f
+                : static_cast<float>(unmodifiedLevel));
+
+        int const skipHigher = static_cast<int>(mapInfo.levelScalingSkipHigherLevels);
+        int const skipLower  = static_cast<int>(mapInfo.levelScalingSkipLowerLevels);
+
+        if (skipHigher > 0 && dungeonLevel <= static_cast<float>(playerLevel + skipHigher) &&
+            skipLower > 0 && dungeonLevel >= static_cast<float>(playerLevel - skipLower))
+        {
+            return unmodifiedLevel;
+        }
+    }
+
+    if (sABConfig.GetLevelScalingMethod() == AUTOBALANCE_SCALING_FIXED && !hasFloorCeilOverride)
+        return static_cast<uint8>(std::max(1, std::min(maxLvl, playerLevel)));
+
+    // Dynamic level scaling
+    int targetLevel = baseLevel;
+    if (mapInfo.highestCreatureLevel > 0)
+    {
+        int const levelOffset = baseLevel - static_cast<int>(mapInfo.highestCreatureLevel);
+        targetLevel = playerLevel + effCeiling + levelOffset;
+
+        int const minLevel = playerLevel - effFloor;
+        int const maxLevel = playerLevel + effCeiling;
+        targetLevel = std::max(minLevel, std::min(maxLevel, targetLevel));
+    }
+    else if (hasFloorCeilOverride)
+    {
+        int const minLevel = playerLevel - effFloor;
+        int const maxLevel = playerLevel + effCeiling;
+        targetLevel = std::max(minLevel, std::min(maxLevel, baseLevel));
+    }
+    else
     {
         return unmodifiedLevel;
     }
 
-    if (sABConfig.GetLevelScalingMethod() == AUTOBALANCE_SCALING_FIXED)
-        return static_cast<uint8>(playerLevel);
+    int const baseCap = (unmodifiedLevel > 60) ? 63 : 60;
+    int const effCap = (effCeiling > 0 || levelShift > 0)
+        ? std::max(baseCap, std::min(maxLvl, playerLevel + effCeiling)) : baseCap;
+    return static_cast<uint8>(std::max(1, std::min(effCap, targetLevel)));
+}
 
-    // Dynamic level scaling
-    if (mapInfo.highestCreatureLevel == 0)
+static void ResolveEffectiveLevelRule(AutoBalanceMapInfo const& mapInfo, bool isBoss, int8& outMode, int16& outVal)
+{
+    if (!sABConfig.IsPresetsEnabled())
+    {
+        outMode = AB_LEVEL_MODE_INHERIT;
+        outVal = 0;
+        return;
+    }
+
+    AutoBalancePresetDefinition const preset = sABPresets.GetPresetOrDefault(mapInfo.activePresetId);
+    outMode = isBoss ? static_cast<int8>(preset.bossLevelMode) : static_cast<int8>(preset.mobLevelMode);
+    outVal  = isBoss ? preset.bossLevelValue : preset.mobLevelValue;
+
+    if (isBoss && mapInfo.overrides.bossLevelMode >= 0)
+    {
+        outMode = mapInfo.overrides.bossLevelMode;
+        outVal  = mapInfo.overrides.bossLevelValue;
+    }
+    else if (!isBoss && mapInfo.overrides.mobLevelMode >= 0)
+    {
+        outMode = mapInfo.overrides.mobLevelMode;
+        outVal  = mapInfo.overrides.mobLevelValue;
+    }
+}
+
+uint8 CalculateScaledLevel(Creature* creature, AutoBalanceMapInfo const& mapInfo, uint8 unmodifiedLevel)
+{
+    return CalculateScaledLevel(creature, mapInfo, unmodifiedLevel, IsBoss(creature));
+}
+
+uint8 CalculateScaledLevel(Creature* creature, AutoBalanceMapInfo const& mapInfo, uint8 unmodifiedLevel, bool isBoss)
+{
+    if (!creature)
         return unmodifiedLevel;
 
-    int const levelOffset = baseLevel - static_cast<int>(mapInfo.highestCreatureLevel);
-    int targetLevel = playerLevel + static_cast<int>(mapInfo.levelScalingDynamicCeiling) + levelOffset;
+    uint8 const baseScaledLevel = CalculateBaseScaledLevel(mapInfo, unmodifiedLevel);
+    if (!sABConfig.IsPresetsEnabled())
+        return baseScaledLevel;
 
-    int const minLevel = playerLevel - static_cast<int>(mapInfo.levelScalingDynamicFloor);
-    int const maxLevel = playerLevel + static_cast<int>(mapInfo.levelScalingDynamicCeiling);
+    int const maxLvl = std::max(60, static_cast<int>(sABConfig.GetPresetsMaxCreatureLevel()));
 
-    targetLevel = std::max(minLevel, std::min(maxLevel, targetLevel));
+    auto const applyRule = [&](int8 mode, int16 val) -> uint8
+    {
+        if (mode == AB_LEVEL_MODE_INHERIT)
+            return baseScaledLevel;
 
-    // Player target-level rules capped at 60; bosses with native level > 60 retain boss ceiling up to 63
-    int const ceiling = (unmodifiedLevel > 60) ? 63 : 60;
-    return static_cast<uint8>(std::max(1, std::min(ceiling, targetLevel)));
+        int target = static_cast<int>(baseScaledLevel);
+        if (mode == AB_LEVEL_MODE_OFFSET)
+            target = static_cast<int>(baseScaledLevel) + static_cast<int>(val);
+        else if (mode == AB_LEVEL_MODE_FIXED)
+            target = static_cast<int>(val);
+        else if (mode == AB_LEVEL_MODE_PLAYER)
+        {
+            if (mapInfo.highestPlayerLevel > 0)
+                target = std::min(60, static_cast<int>(mapInfo.highestPlayerLevel)) + static_cast<int>(val);
+            else
+                return baseScaledLevel;
+        }
+
+        return static_cast<uint8>(std::max(1, std::min(maxLvl, target)));
+    };
+
+    // (1) Explicit per-target mode override takes top priority
+    if (isBoss && mapInfo.overrides.bossLevelMode >= 0)
+        return applyRule(mapInfo.overrides.bossLevelMode, mapInfo.overrides.bossLevelValue);
+    if (!isBoss && mapInfo.overrides.mobLevelMode >= 0)
+        return applyRule(mapInfo.overrides.mobLevelMode, mapInfo.overrides.mobLevelValue);
+
+    // (2) Live -3..+3 translation of the automatic level windows.
+    if (mapInfo.overrides.levelShift >= -3 && mapInfo.overrides.levelShift <= 3)
+        return mapInfo.overrides.levelShift == 0 ? baseScaledLevel :
+            CalculateBaseScaledLevel(mapInfo, unmodifiedLevel, mapInfo.overrides.levelShift);
+
+    // (3) Active preset's mob/boss level rule
+    AutoBalancePresetDefinition const preset = sABPresets.GetPresetOrDefault(mapInfo.activePresetId);
+    int8 const presetMode = isBoss ? static_cast<int8>(preset.bossLevelMode) : static_cast<int8>(preset.mobLevelMode);
+    int16 const presetVal = isBoss ? preset.bossLevelValue : preset.mobLevelValue;
+    return applyRule(presetMode, presetVal);
+}
+
+float GetEffectiveDropRate(AutoBalanceMapInfo const& mapInfo)
+{
+    if (!sABConfig.IsPresetsEnabled())
+        return 1.0f;
+
+    if (mapInfo.overrides.dropRateOverride >= 0.0f)
+        return mapInfo.overrides.dropRateOverride;
+
+    return sABPresets.GetPresetOrDefault(mapInfo.activePresetId).dropRateMultiplier;
+}
+
+uint32 GetEffectiveExtraBossRolls(AutoBalanceMapInfo const& mapInfo)
+{
+    if (!sABConfig.IsPresetsEnabled())
+        return 0;
+
+    if (mapInfo.overrides.extraBossRollsOverride >= 0)
+        return static_cast<uint32>(mapInfo.overrides.extraBossRollsOverride);
+
+    return sABPresets.GetPresetOrDefault(mapInfo.activePresetId).extraBossRolls;
+}
+
+uint32 GetEffectiveMinBonusQuality(AutoBalanceMapInfo const& mapInfo)
+{
+    if (!sABConfig.IsPresetsEnabled())
+        return 2;
+
+    return sABPresets.GetPresetOrDefault(mapInfo.activePresetId).minBonusQuality;
+}
+
+float GetEffectiveXPMultiplier(AutoBalanceMapInfo const& mapInfo)
+{
+    if (!sABConfig.IsPresetsEnabled())
+        return 1.0f;
+
+    if (mapInfo.overrides.xpOverride >= 0.0f)
+        return mapInfo.overrides.xpOverride;
+
+    return sABPresets.GetPresetOrDefault(mapInfo.activePresetId).xpMultiplier;
+}
+
+float GetEffectiveGoldMultiplier(AutoBalanceMapInfo const& mapInfo)
+{
+    if (!sABConfig.IsPresetsEnabled())
+        return 1.0f;
+
+    if (mapInfo.overrides.goldOverride >= 0.0f)
+        return mapInfo.overrides.goldOverride;
+
+    return sABPresets.GetPresetOrDefault(mapInfo.activePresetId).goldMultiplier;
+}
+
+float GetEffectiveRepMultiplier(AutoBalanceMapInfo const& mapInfo)
+{
+    if (!sABConfig.IsPresetsEnabled())
+        return 1.0f;
+
+    if (mapInfo.overrides.repOverride >= 0.0f)
+        return mapInfo.overrides.repOverride;
+
+    return sABPresets.GetPresetOrDefault(mapInfo.activePresetId).repMultiplier;
 }
 
 void InitializeCreatureBaseData(Creature* creature, AutoBalanceCreatureInfo& cInfo)
@@ -462,6 +652,10 @@ void InitializeCreatureBaseData(Creature* creature, AutoBalanceCreatureInfo& cIn
     cInfo.baseData.baseLevel = creature->GetLevel();
     cInfo.baseData.baseGoldMin = cinfo->gold_min;
     cInfo.baseData.baseGoldMax = cinfo->gold_max;
+    for (uint8 att = 0; att < MAX_ATTACK; ++att)
+        cInfo.baseData.baseAttackTime[att] = creature->GetAttackTime(static_cast<WeaponAttackType>(att));
+    cInfo.baseData.baseScale = (creature->GetObjectScale() > 0.0f) ? creature->GetObjectScale() : 1.0f;
+    cInfo.baseData.baseRespawnDelay = creature->GetRespawnDelay();
     cInfo.baseData.initialized = true;
 
     cInfo.unmodifiedLevel = cInfo.baseData.baseLevel;
@@ -488,17 +682,65 @@ void CalculateMultipliers(Map* map, Creature* creature, AutoBalanceMapInfo const
 
     float const defaultMultiplier = GetDefaultMultiplier(maxPlayers, effectivePlayers, inflection);
 
-    cInfo.damageMultiplier = std::max(sABConfig.GetMinDamageModifier(), defaultMultiplier * statMod.global * statMod.damage);
-    cInfo.healthMultiplier = std::max(sABConfig.GetMinHPModifier(), defaultMultiplier * statMod.global * statMod.health);
-    cInfo.manaMultiplier   = std::max(sABConfig.GetMinManaModifier(), defaultMultiplier * statMod.global * statMod.mana);
-    cInfo.armorMultiplier  = std::max(0.0f, defaultMultiplier * statMod.global * statMod.armor);
-    cInfo.ccDurationMultiplier = std::min(sABConfig.GetMaxCCDurationModifier(),
-                                 std::max(sABConfig.GetMinCCDurationModifier(), defaultMultiplier * statMod.ccduration));
+    float presetHp = 1.0f;
+    float presetDmg = 1.0f;
+    float presetMana = 1.0f;
+    float presetArmor = 1.0f;
+    float presetCC = 1.0f;
+    float presetAtkSpd = 1.0f;
+    float presetScale = 1.0f;
+    float presetRespawn = 1.0f;
+    if (sABConfig.IsPresetsEnabled())
+    {
+        AutoBalancePresetDefinition const preset = sABPresets.GetPresetOrDefault(mapInfo.activePresetId);
+        if (cInfo.isBoss)
+        {
+            presetHp     = preset.bossHealth;
+            presetDmg    = preset.bossDamage;
+            presetMana   = preset.bossMana;
+            presetArmor  = preset.bossArmor;
+            presetCC     = preset.bossCCDuration;
+            presetAtkSpd = preset.bossAttackSpeed;
+            presetScale  = preset.bossScale;
+        }
+        else
+        {
+            presetHp     = preset.mobHealth;
+            presetDmg    = preset.mobDamage;
+            presetMana   = preset.mobMana;
+            presetArmor  = preset.mobArmor;
+            presetCC     = preset.mobCCDuration;
+            presetAtkSpd = preset.mobAttackSpeed;
+            presetScale  = preset.mobScale;
+        }
+        presetRespawn = preset.respawnMultiplier;
+    }
+
+    cInfo.damageMultiplier = std::max(sABConfig.GetMinDamageModifier(), defaultMultiplier * statMod.global * statMod.damage * presetDmg);
+    cInfo.healthMultiplier = std::max(sABConfig.GetMinHPModifier(), defaultMultiplier * statMod.global * statMod.health * presetHp);
+    cInfo.manaMultiplier   = std::max(sABConfig.GetMinManaModifier(), defaultMultiplier * statMod.global * statMod.mana * presetMana);
+    cInfo.armorMultiplier  = std::max(0.0f, defaultMultiplier * statMod.global * statMod.armor * presetArmor);
+
+    float const baseCC = std::min(sABConfig.GetMaxCCDurationModifier(),
+                         std::max(sABConfig.GetMinCCDurationModifier(), defaultMultiplier * statMod.ccduration));
+    cInfo.ccDurationMultiplier  = std::max(sABConfig.GetMinCCDurationModifier(), baseCC * presetCC);
+    cInfo.attackSpeedMultiplier = sABConfig.IsPresetsScaleAttackSpeed() ? std::max(0.25f, presetAtkSpd) : 1.0f;
+    cInfo.visualScaleMultiplier = sABConfig.IsPresetsScaleVisualSize() ? std::max(0.25f, presetScale) : 1.0f;
+    cInfo.respawnMultiplier     = sABConfig.IsPresetsScaleRespawn() ? std::max(0.10f, presetRespawn) : 1.0f;
+
+    int8 levelMode = AB_LEVEL_MODE_INHERIT;
+    int16 levelVal = 0;
+    ResolveEffectiveLevelRule(mapInfo, cInfo.isBoss, levelMode, levelVal);
+
+    bool const hasLevelShift = sABConfig.IsPresetsEnabled() &&
+        (mapInfo.overrides.levelShift >= -3 && mapInfo.overrides.levelShift <= 3);
+    bool const hasFloorCeilOverride = sABConfig.IsPresetsEnabled() &&
+        (mapInfo.overrides.dynamicFloorOverride >= 0 || mapInfo.overrides.dynamicCeilingOverride >= 0);
 
     // Level scaling calculations using authentic Vanilla creature class-level stats
-    if (mapInfo.isLevelScalingEnabled && !cInfo.neverLevelScale)
+    if ((mapInfo.isLevelScalingEnabled || levelMode != AB_LEVEL_MODE_INHERIT || hasLevelShift || hasFloorCeilOverride) && !cInfo.neverLevelScale)
     {
-        cInfo.selectedLevel = CalculateScaledLevel(creature, mapInfo, cInfo.unmodifiedLevel);
+        cInfo.selectedLevel = CalculateScaledLevel(creature, mapInfo, cInfo.unmodifiedLevel, cInfo.isBoss);
         if (cInfo.unmodifiedLevel > 0 && cInfo.selectedLevel != cInfo.unmodifiedLevel)
         {
             uint8 const origLvl = cInfo.unmodifiedLevel;
@@ -554,25 +796,28 @@ void CalculateMultipliers(Map* map, Creature* creature, AutoBalanceMapInfo const
     }
 
     float const avgHealthDamageMultipliers = (cInfo.scaledHealthMultiplier + cInfo.scaledDamageMultiplier) / 2.0f;
+    float const presetXpMult   = GetEffectiveXPMultiplier(mapInfo);
+    float const presetGoldMult = GetEffectiveGoldMultiplier(mapInfo);
+
     if (sABConfig.IsRewardScalingXPEnabled())
     {
         if (sABConfig.GetRewardScalingMethod() == AUTOBALANCE_SCALING_DYNAMIC)
-            cInfo.xpModifier = avgHealthDamageMultipliers * sABConfig.GetRewardScalingXPModifier();
+            cInfo.xpModifier = avgHealthDamageMultipliers * sABConfig.GetRewardScalingXPModifier() * presetXpMult;
         else
-            cInfo.xpModifier = sABConfig.GetRewardScalingXPModifier();
+            cInfo.xpModifier = sABConfig.GetRewardScalingXPModifier() * presetXpMult;
     }
     else
-        cInfo.xpModifier = 1.0f;
+        cInfo.xpModifier = presetXpMult;
 
     if (sABConfig.IsRewardScalingMoneyEnabled())
     {
         if (sABConfig.GetRewardScalingMethod() == AUTOBALANCE_SCALING_DYNAMIC)
-            cInfo.moneyModifier = avgHealthDamageMultipliers * sABConfig.GetRewardScalingMoneyModifier();
+            cInfo.moneyModifier = avgHealthDamageMultipliers * sABConfig.GetRewardScalingMoneyModifier() * presetGoldMult;
         else
-            cInfo.moneyModifier = sABConfig.GetRewardScalingMoneyModifier();
+            cInfo.moneyModifier = sABConfig.GetRewardScalingMoneyModifier() * presetGoldMult;
     }
     else
-        cInfo.moneyModifier = 1.0f;
+        cInfo.moneyModifier = presetGoldMult;
 
     cInfo.instancePlayerCount = mapInfo.playerCount;
     cInfo.mapConfigTime = mapInfo.mapConfigTime;
@@ -627,6 +872,34 @@ void ApplyCreatureStats(Creature* creature, AutoBalanceCreatureInfo const& cInfo
     creature->UpdateDamagePhysical(BASE_ATTACK);
     creature->UpdateDamagePhysical(OFF_ATTACK);
     creature->UpdateDamagePhysical(RANGED_ATTACK);
+
+    if (sABConfig.IsPresetsScaleVisualSize() && cInfo.baseData.baseScale > 0.0f)
+    {
+        float const targetScale = std::max(0.10f, cInfo.baseData.baseScale * cInfo.visualScaleMultiplier);
+        if (std::fabs(creature->GetObjectScale() - targetScale) > 0.001f)
+            creature->SetObjectScale(targetScale);
+    }
+
+    if (sABConfig.IsPresetsScaleAttackSpeed())
+    {
+        for (uint8 att = 0; att < MAX_ATTACK; ++att)
+        {
+            uint32 const baseTime = cInfo.baseData.baseAttackTime[att];
+            if (baseTime == 0)
+                continue;
+            uint32 const targetTime = std::max<uint32>(200u, static_cast<uint32>(std::round(static_cast<float>(baseTime) * cInfo.attackSpeedMultiplier)));
+            WeaponAttackType const attackType = static_cast<WeaponAttackType>(att);
+            if (creature->GetAttackTime(attackType) != targetTime)
+                creature->SetAttackTime(attackType, targetTime, false);
+        }
+    }
+
+    if (sABConfig.IsPresetsScaleRespawn() && cInfo.baseData.baseRespawnDelay > 0)
+    {
+        uint32 const targetRespawn = std::max<uint32>(1u, static_cast<uint32>(std::round(static_cast<float>(cInfo.baseData.baseRespawnDelay) * cInfo.respawnMultiplier)));
+        if (creature->GetRespawnDelay() != targetRespawn)
+            creature->SetRespawnDelay(targetRespawn);
+    }
 }
 
 void RestoreCreatureStats(Creature* creature, AutoBalanceCreatureInfo& cInfo)
@@ -663,6 +936,20 @@ void RestoreCreatureStats(Creature* creature, AutoBalanceCreatureInfo& cInfo)
     creature->UpdateDamagePhysical(OFF_ATTACK);
     creature->UpdateDamagePhysical(RANGED_ATTACK);
 
+    if (cInfo.baseData.baseScale > 0.0f && std::fabs(creature->GetObjectScale() - cInfo.baseData.baseScale) > 0.001f)
+        creature->SetObjectScale(cInfo.baseData.baseScale);
+
+    for (uint8 att = 0; att < MAX_ATTACK; ++att)
+    {
+        uint32 const baseTime = cInfo.baseData.baseAttackTime[att];
+        WeaponAttackType const attackType = static_cast<WeaponAttackType>(att);
+        if (baseTime > 0 && creature->GetAttackTime(attackType) != baseTime)
+            creature->SetAttackTime(attackType, baseTime, false);
+    }
+
+    if (cInfo.baseData.baseRespawnDelay > 0 && creature->GetRespawnDelay() != cInfo.baseData.baseRespawnDelay)
+        creature->SetRespawnDelay(cInfo.baseData.baseRespawnDelay);
+
     cInfo.selectedLevel = cInfo.unmodifiedLevel;
     cInfo.damageMultiplier = 1.0f;
     cInfo.scaledDamageMultiplier = 1.0f;
@@ -673,6 +960,9 @@ void RestoreCreatureStats(Creature* creature, AutoBalanceCreatureInfo& cInfo)
     cInfo.armorMultiplier = 1.0f;
     cInfo.scaledArmorMultiplier = 1.0f;
     cInfo.ccDurationMultiplier = 1.0f;
+    cInfo.attackSpeedMultiplier = 1.0f;
+    cInfo.visualScaleMultiplier = 1.0f;
+    cInfo.respawnMultiplier = 1.0f;
     cInfo.xpModifier = 1.0f;
     cInfo.moneyModifier = 1.0f;
     cInfo.isActive = false;

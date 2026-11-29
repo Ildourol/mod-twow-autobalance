@@ -47,7 +47,31 @@ public:
 
     void OnPlayerEnter(Map* map, Player* player);
     void OnPlayerLeave(Map* map, Player* player);
+    void HandlePlayerLogout(Player* player);
     void HandlePlayerLevelChanged(Map* map, Player* player);
+
+    // Player preset preference & dynamic preset/override controls
+    AutoBalancePlayerPreference GetPlayerPresetPreference(ObjectGuid guid) const;
+    void SetPlayerPresetPreference(ObjectGuid guid, AutoBalancePlayerPreference const& pref);
+
+    bool IsPlayerGameMaster(Player const* player) const;
+    bool CanPlayerChangePreset(Player const* player, Map* map, AutoBalanceMapInfo const& mapInfo, std::string& outReason) const;
+    bool CanPlayerTune(Player const* player, Map* map, AutoBalanceMapInfo const& mapInfo, std::string& outReason) const;
+
+    bool RequestSetInstancePreset(Player* player, uint8 presetId, std::string& outMessage);
+    bool RequestSetInstancePreset(Player* player, uint8 presetId, bool hasBoosts, bool boostGold, bool boostXp, bool boostDrop, std::string& outMessage);
+    bool RequestBoostInstance(Player* player, bool boostGold, bool boostXp, bool boostDrop, std::string& outMessage);
+    bool RequestLevelShiftInstance(Player* player, int8 shift, int8 floorOvr, int8 ceilOvr, bool updateFloorCeil, std::string& outMessage);
+    bool RequestTuneInstance(Player* player, AutoBalanceInstanceOverrides const& newOverrides, std::string& outMessage);
+    bool RequestResetInstance(Player* player, std::string& outMessage);
+
+    // TW_AB addon wire protocol
+    void HandleAddonMessage(Player* player, std::string const& payload);
+    void SendHelloAndPresetsToPlayer(Player* player) const;
+    void SendStateToPlayer(Player* player);
+    void SendFullSyncToPlayer(Player* player);
+    void SendAckToPlayer(Player* player, bool ok, std::string const& action, std::string const& message) const;
+    void BroadcastStateToMap(Map* map);
 
     void OnCreatureAdd(Creature* creature);
     void OnCreatureRemove(Creature* creature);
@@ -77,6 +101,9 @@ private:
     std::unordered_map<uint32, uint32> m_nativeMapCapacities;
     bool m_nativeCapacitiesCaptured = false;
     mutable std::shared_mutex m_lock;
+
+    std::unordered_map<ObjectGuid, AutoBalancePlayerPreference> m_playerPrefs;
+    mutable std::shared_mutex m_prefsLock;
 };
 
 #define sAutoBalanceMgr (AutoBalanceManager::Instance())

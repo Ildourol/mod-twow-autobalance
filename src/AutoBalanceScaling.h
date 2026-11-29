@@ -37,6 +37,14 @@ namespace AutoBalanceScaling
     float GetClassLevelMana(uint8 unitClass, uint8 level);
 
     uint8 CalculateScaledLevel(Creature* creature, AutoBalanceMapInfo const& mapInfo, uint8 unmodifiedLevel);
+    uint8 CalculateScaledLevel(Creature* creature, AutoBalanceMapInfo const& mapInfo, uint8 unmodifiedLevel, bool isBoss);
+
+    float GetEffectiveDropRate(AutoBalanceMapInfo const& mapInfo);
+    uint32 GetEffectiveExtraBossRolls(AutoBalanceMapInfo const& mapInfo);
+    uint32 GetEffectiveMinBonusQuality(AutoBalanceMapInfo const& mapInfo);
+    float GetEffectiveXPMultiplier(AutoBalanceMapInfo const& mapInfo);
+    float GetEffectiveGoldMultiplier(AutoBalanceMapInfo const& mapInfo);
+    float GetEffectiveRepMultiplier(AutoBalanceMapInfo const& mapInfo);
 
     void InitializeCreatureBaseData(Creature* creature, AutoBalanceCreatureInfo& cInfo);
     void CalculateMultipliers(Map* map, Creature* creature, AutoBalanceMapInfo const& mapInfo, AutoBalanceCreatureInfo& cInfo);

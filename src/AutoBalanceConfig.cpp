@@ -5,6 +5,7 @@
  */
 
 #include "AutoBalanceConfig.h"
+#include "AutoBalancePresets.h"
 #include "Config/Config.h"
 #include "Log.h"
 #include <algorithm>
@@ -449,6 +450,8 @@ void AutoBalanceConfig::Load()
     std::string lMethod = sConfig.GetStringDefault("AutoBalance.LevelScaling.Method", "dynamic");
     std::transform(lMethod.begin(), lMethod.end(), lMethod.begin(), [](unsigned char c){ return std::tolower(c); });
     m_levelScalingMethod = (lMethod == "fixed") ? AUTOBALANCE_SCALING_FIXED : AUTOBALANCE_SCALING_DYNAMIC;
+    if (lMethod == "hybrid")
+        m_levelScalingMethod = AUTOBALANCE_SCALING_HYBRID;
 
     m_levelScalingSkipHigherLevels = ClampConfigUint8(sConfig.GetIntDefault("AutoBalance.LevelScaling.SkipHigherLevels", 3));
     m_levelScalingSkipLowerLevels = ClampConfigUint8(sConfig.GetIntDefault("AutoBalance.LevelScaling.SkipLowerLevels", 5));
@@ -486,6 +489,38 @@ void AutoBalanceConfig::Load()
     // PlayerBots (TortoiseBots)
     m_countBots = sConfig.GetBoolDefault("AutoBalance.CountBots", true);
     m_botWeight = std::max(0.0f, sConfig.GetFloatDefault("AutoBalance.BotWeight", 1.0f));
+
+    // Dynamic Difficulty Presets & Safety Settings
+    m_presetsEnable = sConfig.GetBoolDefault("AutoBalance.Presets.Enable", true);
+    m_presetsPopupOnEnter = sConfig.GetBoolDefault("AutoBalance.Presets.PopupOnEnter", true);
+    m_presetsAllowChangeInside = sConfig.GetBoolDefault("AutoBalance.Presets.AllowChangeInside", true);
+    m_presetsAllowInCombat = sConfig.GetBoolDefault("AutoBalance.Presets.AllowInCombat", false);
+    m_presetsLockAfterBossKill = sConfig.GetBoolDefault("AutoBalance.Presets.LockAfterBossKill", true);
+    m_presetsLeaderOnlyInGroup = sConfig.GetBoolDefault("AutoBalance.Presets.LeaderOnlyInGroup", true);
+    m_presetsAllowCustomOverrides = sConfig.GetBoolDefault("AutoBalance.Presets.AllowCustomOverrides", true);
+    m_presetsCustomOverridesGMOnly = sConfig.GetBoolDefault("AutoBalance.Presets.CustomOverridesGMOnly", false);
+    m_presetsAllowBoostToggles = sConfig.GetBoolDefault("AutoBalance.Presets.AllowBoostToggles", false);
+    m_presetsBoostDefaultGold = sConfig.GetBoolDefault("AutoBalance.Presets.Boost.DefaultGold", true);
+    m_presetsBoostDefaultXP = sConfig.GetBoolDefault("AutoBalance.Presets.Boost.DefaultXP", true);
+    m_presetsBoostDefaultDrop = sConfig.GetBoolDefault("AutoBalance.Presets.Boost.DefaultDrop", true);
+    m_presetsMaxCreatureLevel = ClampConfigUint8(sConfig.GetIntDefault("AutoBalance.Presets.MaxCreatureLevel", 65), 60);
+    if (m_presetsMaxCreatureLevel > 75)
+        m_presetsMaxCreatureLevel = 75;
+    m_presetsScaleVisualSize = sConfig.GetBoolDefault("AutoBalance.Presets.ScaleVisualSize", true);
+    m_presetsScaleAttackSpeed = sConfig.GetBoolDefault("AutoBalance.Presets.ScaleAttackSpeed", true);
+    m_presetsScaleRespawn = sConfig.GetBoolDefault("AutoBalance.Presets.ScaleRespawn", true);
+    m_presetsScaleReputation = sConfig.GetBoolDefault("AutoBalance.Presets.ScaleReputation", true);
+    m_presetsScaleLoot = sConfig.GetBoolDefault("AutoBalance.Presets.ScaleLoot", true);
+    m_presetsNotifyOnChange = sConfig.GetBoolDefault("AutoBalance.Presets.NotifyOnChange", true);
+    m_presetsMaxDropRate = std::max(1.0f, sConfig.GetFloatDefault("AutoBalance.Presets.MaxDropRate", 5.0f));
+    m_presetsMaxExtraBossRolls = static_cast<uint32>(std::max(0, std::min(10, sConfig.GetIntDefault("AutoBalance.Presets.MaxExtraBossRolls", 5))));
+    m_presetsMaxRewardMultiplier = std::max(1.0f, sConfig.GetFloatDefault("AutoBalance.Presets.MaxRewardMultiplier", 10.0f));
+
+    sABPresets.LoadFromConfig();
+
+    int const defaultPresetRaw = sConfig.GetIntDefault("AutoBalance.Presets.Default", 1);
+    uint8 const candidateDefault = ClampConfigUint8(defaultPresetRaw, 0);
+    m_presetsDefaultId = sABPresets.IsValidPresetId(candidateDefault) ? candidateDefault : 1;
 
     // Special Entity Rules
     m_spellIdsToNeverModify = { 1177 }; // Twin Empathy (AQ40)

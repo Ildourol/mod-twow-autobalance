@@ -32,7 +32,52 @@ class Map;
 enum ScalingMethod
 {
     AUTOBALANCE_SCALING_FIXED = 0,
-    AUTOBALANCE_SCALING_DYNAMIC = 1
+    AUTOBALANCE_SCALING_DYNAMIC = 1,
+    AUTOBALANCE_SCALING_HYBRID = 2
+};
+
+enum AutoBalanceLevelMode : uint8
+{
+    AB_LEVEL_MODE_INHERIT = 0,
+    AB_LEVEL_MODE_OFFSET  = 1,
+    AB_LEVEL_MODE_FIXED   = 2,
+    AB_LEVEL_MODE_PLAYER  = 3
+};
+
+struct AutoBalanceInstanceOverrides
+{
+    int8  mobLevelMode           = -1;    // -1 (or 255 on wire) = inherit preset
+    int16 mobLevelValue          = 0;
+    int8  bossLevelMode          = -1;    // -1 (or 255 on wire) = inherit preset
+    int16 bossLevelValue         = 0;
+    float dropRateOverride       = -1.0f; // < 0 = inherit preset
+    int32 extraBossRollsOverride = -1;    // < 0 = inherit preset
+    float xpOverride             = -1.0f; // < 0 = inherit preset
+    float goldOverride           = -1.0f; // < 0 = inherit preset
+    float repOverride            = -1.0f; // < 0 = inherit preset
+    bool  boostGold              = true;
+    bool  boostXp                = true;
+    bool  boostDrop              = true;
+    int8  levelShift             = 99;    // 99 = use preset rule; -3..+3 = shift the automatic level windows
+    int8  dynamicFloorOverride   = -1;    // -1 = inherit server DynamicLevel.Floor.*; 0..5 = live Floor
+    int8  dynamicCeilingOverride = -1;    // -1 = inherit server DynamicLevel.Ceiling.*; 0..3 = live Ceiling
+
+    bool HasAny() const
+    {
+        return mobLevelMode >= 0 || bossLevelMode >= 0 ||
+               dropRateOverride >= 0.0f || extraBossRollsOverride >= 0 ||
+               xpOverride >= 0.0f || goldOverride >= 0.0f || repOverride >= 0.0f ||
+               dynamicFloorOverride >= 0 || dynamicCeilingOverride >= 0 ||
+               (levelShift >= -3 && levelShift <= 3);
+    }
+};
+
+struct AutoBalancePlayerPreference
+{
+    uint8 presetId  = 1;
+    bool  boostGold = true;
+    bool  boostXp   = true;
+    bool  boostDrop = true;
 };
 
 enum BaseValueType
@@ -111,6 +156,9 @@ struct CreatureBaseData
     uint8  baseLevel = 1;
     uint32 baseGoldMin = 0;
     uint32 baseGoldMax = 0;
+    uint32 baseAttackTime[MAX_ATTACK] = { 0, 0, 0 };
+    float  baseScale = 1.0f;
+    uint32 baseRespawnDelay = 0;
     bool   initialized = false;
 };
 
@@ -161,6 +209,9 @@ struct AutoBalanceCreatureInfo
     float      scaledArmorMultiplier  = 1.0f;
 
     float      ccDurationMultiplier   = 1.0f;
+    float      attackSpeedMultiplier  = 1.0f;
+    float      visualScaleMultiplier  = 1.0f;
+    float      respawnMultiplier      = 1.0f;
     float      xpModifier             = 1.0f;
     float      moneyModifier          = 1.0f;
 
@@ -185,10 +236,12 @@ struct AutoBalanceMapInfo
     uint8      playerCount                    = 0;
     uint8      adjustedPlayerCount            = 0;
     uint8      minPlayers                     = 1;
+    uint32     maxPlayers                     = 5;
 
     uint8      mapLevel                       = 0;
     uint8      lowestPlayerLevel              = 0;
     uint8      highestPlayerLevel             = 0;
+    uint8      levelScalingPlayerLevel        = 0;
 
     uint8      lowestCreatureLevel            = 0;
     uint8      highestCreatureLevel           = 0;
@@ -215,6 +268,15 @@ struct AutoBalanceMapInfo
 
     bool       initialized                    = false;
     bool       configPending                  = false;
+
+    uint8      activePresetId                 = 1;
+    bool       presetInitialized              = false;
+    bool       anyBossKilled                  = false;
+    bool       anyPlayerInCombat              = false;
+    bool       syncStatePending               = false;
+    bool       notifyPending                  = false;
+    std::string pendingNotifyMessage;
+    AutoBalanceInstanceOverrides overrides;
 
     std::set<ObjectGuid> players;
     std::set<ObjectGuid> creatures;

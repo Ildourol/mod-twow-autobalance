@@ -13,5 +13,7 @@ void Addmod_twow_autobalanceScripts()
     new AutoBalancePlayerScript();
     new AutoBalanceUnitScript();
     new AutoBalanceAllMapScript();
+    new AutoBalanceLootScript();
+    new AutoBalanceServerScript();
     new AutoBalanceCommandScript();
 }
