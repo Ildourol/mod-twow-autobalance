@@ -258,7 +258,7 @@ bool IsBoss(Creature* creature)
     if (cinfo->rank == CREATURE_ELITE_WORLDBOSS)
         return true;
 
-    if (creature->HasExtraFlag(CREATURE_FLAG_EXTRA_INSTANCE_BIND))
+    if (cinfo->static_flags1 & CREATURE_STATIC_FLAG_RAID_BOSS_MOB)
         return true;
 
     std::string const scriptName = creature->GetScriptName();
@@ -692,29 +692,36 @@ void InitializeCreatureBaseData(Creature* creature, AutoBalanceCreatureInfo& cIn
 
     cInfo.baseData.baseHealth = creature->GetCreateHealth();
     if (cInfo.baseData.baseHealth == 0)
-        cInfo.baseData.baseHealth = cinfo->health_min;
+        cInfo.baseData.baseHealth = creature->GetMaxHealth();
 
     cInfo.baseData.baseMana = creature->GetCreateMana();
     if (cInfo.baseData.baseMana == 0)
-        cInfo.baseData.baseMana = cinfo->mana_min;
+        cInfo.baseData.baseMana = creature->GetMaxPower(POWER_MANA);
+
+    CreatureClassLevelStats const* pCLS = creature->GetClassLevelStats();
 
     cInfo.baseData.baseArmor = creature->GetCreateResistance(SPELL_SCHOOL_NORMAL);
     cInfo.baseData.baseArmorModifier = creature->GetModifierValue(UNIT_MOD_ARMOR, BASE_VALUE);
     cInfo.baseData.baseMinDamage = creature->GetWeaponDamageRange(BASE_ATTACK, MINDAMAGE);
     cInfo.baseData.baseMaxDamage = creature->GetWeaponDamageRange(BASE_ATTACK, MAXDAMAGE);
-    if (cInfo.baseData.baseMinDamage <= 0.0f && cinfo->dmg_min > 0.0f)
-        cInfo.baseData.baseMinDamage = cinfo->dmg_min;
-    if (cInfo.baseData.baseMaxDamage <= 0.0f && cinfo->dmg_max > 0.0f)
-        cInfo.baseData.baseMaxDamage = cinfo->dmg_max;
+    if (cInfo.baseData.baseMinDamage <= 0.0f)
+        cInfo.baseData.baseMinDamage = creature->GetTemplateMeleeDamage(MINDAMAGE);
+    if (cInfo.baseData.baseMaxDamage <= 0.0f)
+        cInfo.baseData.baseMaxDamage = creature->GetTemplateMeleeDamage(MAXDAMAGE);
 
     cInfo.baseData.baseRangedMinDamage = creature->GetWeaponDamageRange(RANGED_ATTACK, MINDAMAGE);
     cInfo.baseData.baseRangedMaxDamage = creature->GetWeaponDamageRange(RANGED_ATTACK, MAXDAMAGE);
-    if (cInfo.baseData.baseRangedMinDamage <= 0.0f && cinfo->ranged_dmg_min > 0.0f)
-        cInfo.baseData.baseRangedMinDamage = cinfo->ranged_dmg_min;
-    if (cInfo.baseData.baseRangedMaxDamage <= 0.0f && cinfo->ranged_dmg_max > 0.0f)
-        cInfo.baseData.baseRangedMaxDamage = cinfo->ranged_dmg_max;
+    if (pCLS)
+    {
+        float const rangedAverage = pCLS->ranged_damage * cinfo->damage_multiplier;
+        float const rangedVariance = rangedAverage * cinfo->damage_variance;
+        if (cInfo.baseData.baseRangedMinDamage <= 0.0f && rangedAverage > 0.0f)
+            cInfo.baseData.baseRangedMinDamage = rangedAverage - rangedVariance;
+        if (cInfo.baseData.baseRangedMaxDamage <= 0.0f && rangedAverage > 0.0f)
+            cInfo.baseData.baseRangedMaxDamage = rangedAverage + rangedVariance;
+    }
 
-    cInfo.baseData.baseAttackPower = cinfo->attack_power;
+    cInfo.baseData.baseAttackPower = pCLS ? pCLS->attack_power : static_cast<int32>(creature->GetTotalAttackPowerValue(BASE_ATTACK));
 
     // Capture each spawn's native rolled level and base stats.
     // Do not reconstruct an assumed historical level from template bounds.
