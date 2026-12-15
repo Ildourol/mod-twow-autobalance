@@ -20,6 +20,7 @@
 #include "Protocol/Opcodes.h"
 #include "ReputationMgr.h"
 #include "Util.h"
+#include "Utilities/Random.h"
 #include "World.h"
 #include "WorldPacket.h"
 #include "WorldSession.h"
