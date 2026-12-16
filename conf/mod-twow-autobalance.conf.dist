@@ -91,13 +91,13 @@ AutoBalance.PlayerLimit.Raids.Max = 60
 
 #
 #    AutoBalance.RaidScalingInDungeons
-#        Description: Opt-in policy: when players enter a normal 5-man dungeon as a raid group
+#        Description: When players enter a normal 5-man dungeon as a raid group
 #                     (or with >5 players), scale creature stats dynamically for the raid player
 #                     count instead of clamping to native 5-man dungeon capacity.
-#        Default:     0 - (Disabled, clamped to native 5-man dungeon capacity)
-#                     1 - (Enabled, 10-man raid in a 5-man dungeon scales to 10 players)
+#        Default:     1 - (Enabled, 10-man raid in a 5-man dungeon scales to 10 players)
+#                     0 - (Disabled, clamped to native 5-man dungeon capacity)
 
-AutoBalance.RaidScalingInDungeons = 0
+AutoBalance.RaidScalingInDungeons = 1
 
 ###################################################################################################
 # PLAYERBOTS (TORTOISEBOTS) INTEGRATION

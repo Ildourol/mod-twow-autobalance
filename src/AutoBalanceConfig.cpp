@@ -244,7 +244,7 @@ void AutoBalanceConfig::Load()
     m_playerLimitDungeonsMax = static_cast<uint32>(std::max(1, sConfig.GetIntDefault("AutoBalance.PlayerLimit.Dungeons.Max", 60)));
     m_playerLimitRaidsMin = static_cast<uint32>(std::max(1, sConfig.GetIntDefault("AutoBalance.PlayerLimit.Raids.Min", 1)));
     m_playerLimitRaidsMax = static_cast<uint32>(std::max(1, sConfig.GetIntDefault("AutoBalance.PlayerLimit.Raids.Max", 60)));
-    m_raidScalingInDungeons = sConfig.GetBoolDefault("AutoBalance.RaidScalingInDungeons", false);
+    m_raidScalingInDungeons = sConfig.GetBoolDefault("AutoBalance.RaidScalingInDungeons", true);
 
     ParseIdList(sConfig.GetStringDefault("AutoBalance.Disable.PerInstance", ""), m_disabledDungeonIds);
 
