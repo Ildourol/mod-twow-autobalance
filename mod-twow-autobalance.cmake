@@ -43,6 +43,7 @@ if(TORTOISE_MODULE_CMAKE_PHASE STREQUAL "POST_TARGETS")
   endif()
 
   if(TARGET "${_MOD_TWOW_AB_TARGET}")
+    target_compile_features("${_MOD_TWOW_AB_TARGET}" PRIVATE cxx_std_17)
     message(STATUS "[mod-twow-autobalance] Configured target '${_MOD_TWOW_AB_TARGET}' (linkage=${TORTOISE_CURRENT_MODULE_LINKAGE}).")
   endif()
 
