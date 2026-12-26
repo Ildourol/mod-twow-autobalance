@@ -158,3 +158,9 @@ Preset and player-tuning multipliers compose multiplicatively on top of the base
 
 - Based on the original AzerothCore `mod-autobalance` module by **VAS**, **CVMagic**, and the **AzerothCore Community**.
 - Adapted and extended for TortoiseWoW / Turtle WoW (Vanilla 1.12.1 / client 1.18.1.7272).
+
+---
+
+## 9. License
+
+This module is licensed under the **GNU General Public License v2 or later (`GPL-2.0-or-later`)**, matching `Ildourol/core`. See [LICENSE](LICENSE) for the full text.
